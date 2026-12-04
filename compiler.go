@@ -3,15 +3,12 @@ package particle
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
+	"strings"
 
 	"github.com/alecthomas/participle/v2/lexer"
 )
-
-// Module is a host module registered with a compiler.
-type Module interface {
-	Name() string
-}
 
 // Compiler parses a Particle script and resolves its source imports.
 type Compiler struct {
@@ -22,9 +19,11 @@ type Compiler struct {
 	active  map[string]bool
 }
 
-// Program is a compiled Particle script.
+// Program is a compiled Particle script and its registered native modules.
 type Program struct {
-	files map[string]*file
+	entry   string
+	files   map[string]*file
+	modules map[string]Module
 }
 
 // NewCompiler creates a compiler for entry inside fSys.
@@ -70,8 +69,21 @@ func (c *Compiler) compileFile(name string) error {
 	c.active[name] = true
 
 	for _, imp := range f.Imports {
-		if err = c.compileFile(path.Join(path.Dir(name), imp.Path)); err != nil {
-			return err
+		if !strings.HasPrefix(imp.Path, "./") && !strings.HasPrefix(imp.Path, "../") {
+			return fmt.Errorf("%s: import %q must start with \"./\" or \"../\"", name, imp.Path)
+		}
+
+		if path.Ext(imp.Path) != ".ptc" {
+			return fmt.Errorf("%s: import %q must end with .ptc", name, imp.Path)
+		}
+
+		targetName := path.Join(path.Dir(name), imp.Path)
+		if !fs.ValidPath(targetName) {
+			return fmt.Errorf("%s: import %q escapes the filesystem root", name, imp.Path)
+		}
+
+		if err = c.compileFile(targetName); err != nil {
+			return fmt.Errorf("%s: import %q: %w", name, imp.Path, err)
 		}
 	}
 
@@ -95,6 +107,14 @@ func (c *Compiler) RegisterModule(m Module) error {
 
 // Compile parses the entry file, its imports, and validates the program.
 func (c *Compiler) Compile() (*Program, error) {
+	if c.entry == "." || !fs.ValidPath(c.entry) {
+		return nil, fmt.Errorf("invalid entry point %q", c.entry)
+	}
+
+	if path.Ext(c.entry) != ".ptc" {
+		return nil, fmt.Errorf("entry point %q must end with .ptc", c.entry)
+	}
+
 	c.files = make(map[string]*file)
 	c.active = make(map[string]bool)
 
@@ -102,7 +122,11 @@ func (c *Compiler) Compile() (*Program, error) {
 		return nil, err
 	}
 
-	program := &Program{files: c.files}
+	program := &Program{
+		entry:   c.entry,
+		files:   c.files,
+		modules: maps.Clone(c.modules),
+	}
 	if err := newValidator(c.modules).validate(program); err != nil {
 		return nil, err
 	}

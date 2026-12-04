@@ -35,46 +35,46 @@
     - [x] resolve callback parameters/locals
     - [x] reject undefined identifiers
     - [x] definite assignment for callback locals
-- [ ] Import/path edge cases:
-    - [ ] missing file diagnostics
-    - [ ] invalid/escaping paths
-    - [ ] `.ptc` extension and relative-path rules
+- [x] Import/path edge cases:
+    - [x] missing file diagnostics
+    - [x] invalid/escaping paths
+    - [x] `.ptc` extension and relative-path rules
 
 ## Runtime contract
 
-- [ ] Value model:
-    - [ ] `null`
-    - [ ] `bool`
-    - [ ] `number`
-    - [ ] `string`
-    - [ ] `array`
-    - [ ] `map`
-    - [ ] `callback`
-    - [ ] `error`
-    - [ ] host object
-- [ ] One array type and one map type
-- [ ] Mutable/frozen collection state
-- [ ] `Module` interface (beyond `Name()`)
-- [ ] `Callable` interface for callbacks
-- [ ] Module member lookup
-- [ ] Go value bridge
-- [ ] Error-as-last-value mapping
+- [x] Value model:
+    - [x] `null`
+    - [x] `bool`
+    - [x] `number`
+    - [x] `string`
+    - [x] `array`
+    - [x] `map`
+    - [x] `callback`
+    - [x] `error`
+    - [x] host object
+- [x] One array type and one map type
+- [x] Mutable/frozen collection state
+- [x] `Module` interface (beyond `Name()`)
+- [x] `Callable` interface for callbacks
+- [x] Module member lookup
+- [x] Go value bridge
+- [x] Error-as-last-value mapping
 
 ## Configuration evaluator
 
-- [ ] Execute top-level execution units
-- [ ] Assignment:
-    - [ ] identifier
-    - [ ] index
-    - [ ] field
-    - [ ] multiple assignment
-- [ ] `if` / `else if` / `else`
-- [ ] `for value in`
-- [ ] `for key, value in`
-- [ ] `break` / `continue`
-- [ ] Module method calls
-- [ ] `exit()`
-- [ ] Configuration-phase errors
+- [x] Execute top-level execution units
+- [x] Assignment:
+    - [x] identifier
+    - [x] index
+    - [x] field
+    - [x] multiple assignment
+- [x] `if` / `else if` / `else`
+- [x] `for value in`
+- [x] `for key, value in`
+- [x] `break` / `continue`
+- [x] Module method calls
+- [x] `exit()`
+- [x] Configuration-phase errors
 
 ## Callbacks and freeze
 

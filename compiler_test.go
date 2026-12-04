@@ -13,6 +13,10 @@ func (m testModule) Name() string {
 	return string(m)
 }
 
+func (m testModule) Lookup(name string) (any, bool) {
+	return nil, false
+}
+
 func TestCompilerCompile(t *testing.T) {
 	fSys := fstest.MapFS{
 		"main.ptc": &fstest.MapFile{Data: []byte(`

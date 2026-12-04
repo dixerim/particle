@@ -118,6 +118,12 @@ Data-model details such as numeric width, map key equality, iteration order, and
 error representation come from the Go values exposed by modules. Particle does
 not redefine them.
 
+When a value crosses a native module boundary, the runtime bridges it. Go
+integers and floats become Particle numbers, slices become arrays, string-keyed
+maps become maps, errors stay errors, and other Go values become native objects.
+A Go function may also return an `error` as its last result; the runtime exposes
+it to the script as the last value, with `null` meaning no error.
+
 Trailing commas are allowed in array literals, map literals, and call argument
 lists:
 
@@ -486,7 +492,8 @@ postgres.DeliveryDB.Query("SELECT 1");
 ```
 
 Each `.ptc` file is a source file namespace. Import paths are resolved relative
-to the importing file.
+to the importing file, must start with `./` or `../`, must end with `.ptc`, and
+must not escape the filesystem root. Missing imports are compile-time errors.
 
 _Provisional:_ import statements must appear before other statements in a file.
 

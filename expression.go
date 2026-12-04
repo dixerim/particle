@@ -97,7 +97,7 @@ func (ev *evaluator) expr(scope *fileScope, node expr) ([]any, error) {
 	case *fieldExpr:
 		return ev.fieldExpr(scope, n)
 	case *funcExpr:
-		return nil, fmt.Errorf("callbacks are not implemented yet")
+		return ev.closure(scope, n)
 	case *arrayExpr:
 		items := make([]any, len(n.Values))
 		for i, item := range n.Values {
@@ -135,6 +135,51 @@ func (ev *evaluator) expr(scope *fileScope, node expr) ([]any, error) {
 	default:
 		return nil, fmt.Errorf("unsupported expression %T", node)
 	}
+}
+
+func (ev *evaluator) closure(scope *fileScope, node *funcExpr) ([]any, error) {
+	captured := make(map[string]any, len(node.Free))
+	for _, name := range node.Free {
+		value, ok := scope.lookup(name)
+		if !ok {
+			return nil, fmt.Errorf("undefined name %q", name)
+		}
+
+		captured[name] = value
+	}
+
+	var imported map[string]map[string]any
+
+	if len(node.FreeImports) != 0 {
+		imported = make(map[string]map[string]any)
+	}
+
+	for _, ref := range node.FreeImports {
+		members := imported[ref.Alias]
+		if members == nil {
+			members = make(map[string]any)
+			imported[ref.Alias] = members
+		}
+
+		value, ok := scope.importMember(ref.Alias, ref.Name)
+		if !ok {
+			return nil, fmt.Errorf("%s.%s is not assigned", ref.Alias, ref.Name)
+		}
+
+		members[ref.Name] = value
+	}
+
+	closure := &Closure{
+		program:  ev.program,
+		file:     scope.name,
+		node:     node,
+		captured: captured,
+		imports:  imported,
+	}
+
+	ev.closures = append(ev.closures, closure)
+
+	return []any{closure}, nil
 }
 
 func (ev *evaluator) binaryExpr(scope *fileScope, node *binaryExpr) ([]any, error) {
@@ -332,13 +377,17 @@ func (ev *evaluator) callExpr(scope *fileScope, node *callExpr) ([]any, error) {
 
 func (ev *evaluator) fieldExpr(scope *fileScope, node *fieldExpr) ([]any, error) {
 	if alias, ok := node.Target.(*identExpr); ok {
-		if importedName, ok := scope.imports[alias.Name]; ok {
-			importedScope, ok := ev.files[importedName]
+		if imported, ok := scope.imports[alias.Name]; ok {
+			value, ok := imported.vars[node.Name]
 			if !ok {
-				return nil, fmt.Errorf("import %q is not executed", alias.Name)
+				return nil, fmt.Errorf("%s.%s is not assigned", alias.Name, node.Name)
 			}
 
-			value, ok := importedScope.vars[node.Name]
+			return []any{value}, nil
+		}
+
+		if members, ok := scope.capturedImports[alias.Name]; ok {
+			value, ok := members[node.Name]
 			if !ok {
 				return nil, fmt.Errorf("%s.%s is not assigned", alias.Name, node.Name)
 			}

@@ -122,9 +122,16 @@ type fieldExpr struct {
 
 func (*fieldExpr) isExpr() {}
 
+type importRef struct {
+	Alias string
+	Name  string
+}
+
 type funcExpr struct {
-	Params []string
-	Body   []*stmt
+	Params      []string
+	Body        []*stmt
+	Free        []string
+	FreeImports []importRef
 }
 
 func (*funcExpr) isExpr() {}

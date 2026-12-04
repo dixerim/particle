@@ -4,19 +4,23 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 )
 
 var (
 	errExit     = errors.New("exit")
+	errReturn   = errors.New("return")
 	errBreak    = errors.New("break")
 	errContinue = errors.New("continue")
 )
 
 type fileScope struct {
-	name     string
-	vars     map[string]any
-	imports  map[string]string
-	bindings []map[string]any
+	name            string
+	vars            map[string]any
+	captured        map[string]any
+	imports         map[string]*fileScope
+	capturedImports map[string]map[string]any
+	bindings        []map[string]any
 }
 
 func (s *fileScope) push(bindings map[string]any) {
@@ -28,21 +32,41 @@ func (s *fileScope) pop() {
 }
 
 func (s *fileScope) lookup(name string) (any, bool) {
-	for i := len(s.bindings) - 1; i >= 0; i-- {
-		if value, ok := s.bindings[i][name]; ok {
+	for _, binding := range slices.Backward(s.bindings) {
+		if value, ok := binding[name]; ok {
 			return value, true
 		}
 	}
 
-	value, ok := s.vars[name]
+	if value, ok := s.vars[name]; ok {
+		return value, true
+	}
+
+	value, ok := s.captured[name]
 
 	return value, ok
 }
 
+func (s *fileScope) importMember(alias, name string) (any, bool) {
+	if imported, ok := s.imports[alias]; ok {
+		value, ok := imported.vars[name]
+
+		return value, ok
+	}
+
+	if members, ok := s.capturedImports[alias]; ok {
+		value, ok := members[name]
+
+		return value, ok
+	}
+
+	return nil, false
+}
+
 func (s *fileScope) assign(name string, value any) {
-	for i := len(s.bindings) - 1; i >= 0; i-- {
-		if _, ok := s.bindings[i][name]; ok {
-			s.bindings[i][name] = value
+	for _, binding := range slices.Backward(s.bindings) {
+		if _, ok := binding[name]; ok {
+			binding[name] = value
 
 			return
 		}
@@ -52,10 +76,12 @@ func (s *fileScope) assign(name string, value any) {
 }
 
 type evaluator struct {
-	program *Program
-	files   map[string]*fileScope
-	active  map[string]bool
-	done    map[string]bool
+	program  *Program
+	files    map[string]*fileScope
+	active   map[string]bool
+	done     map[string]bool
+	closures []*Closure
+	callback bool
 }
 
 func newEvaluator(program *Program) *evaluator {
@@ -84,7 +110,7 @@ func (ev *evaluator) file(name string) error {
 	scope := &fileScope{
 		name:    name,
 		vars:    make(map[string]any),
-		imports: make(map[string]string),
+		imports: make(map[string]*fileScope),
 	}
 
 	ev.files[name] = scope
@@ -92,11 +118,12 @@ func (ev *evaluator) file(name string) error {
 
 	for _, imp := range source.Imports {
 		importedName := path.Join(path.Dir(name), imp.Path)
-		scope.imports[imp.Alias] = importedName
 
 		if err := ev.file(importedName); err != nil {
 			return fmt.Errorf("%s: import %q: %w", name, imp.Path, err)
 		}
+
+		scope.imports[imp.Alias] = ev.files[importedName]
 	}
 
 	if err := ev.block(scope, source.Body); err != nil {
@@ -122,7 +149,11 @@ func (ev *evaluator) block(scope *fileScope, body []*stmt) error {
 func (ev *evaluator) stmt(scope *fileScope, node *stmt) error {
 	switch {
 	case node.Return:
-		return fmt.Errorf("return outside callback")
+		if !ev.callback {
+			return fmt.Errorf("return outside callback")
+		}
+
+		return errReturn
 	case node.Break:
 		return errBreak
 	case node.Continue:
@@ -291,10 +322,22 @@ func (ev *evaluator) assignTarget(scope *fileScope, node *target, value any) err
 	return nil
 }
 
+func (ev *evaluator) freeze() {
+	for _, closure := range ev.closures {
+		closure.freeze()
+	}
+}
+
 // Configure executes the entry file and its imports in dependency order.
 // It returns nil when configuration completes or exit() is called.
 func (p *Program) Configure() error {
-	err := newEvaluator(p).file(p.entry)
+	ev := newEvaluator(p)
+	err := ev.file(p.entry)
+
+	if err == nil || errors.Is(err, errExit) {
+		ev.freeze()
+	}
+
 	if errors.Is(err, errExit) {
 		return nil
 	}

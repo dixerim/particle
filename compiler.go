@@ -20,6 +20,7 @@ type Compiler struct {
 }
 
 // Program is a compiled Particle script and its registered native modules.
+// It is immutable after Compile and can be shared by concurrent callbacks.
 type Program struct {
 	entry   string
 	files   map[string]*file
@@ -101,6 +102,17 @@ func (c *Compiler) RegisterModule(m Module) error {
 	}
 
 	c.modules[name] = m
+
+	return nil
+}
+
+// RegisterModules adds several host modules to the compiler.
+func (c *Compiler) RegisterModules(modules ...Module) error {
+	for _, module := range modules {
+		if err := c.RegisterModule(module); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }

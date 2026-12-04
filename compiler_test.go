@@ -161,8 +161,8 @@ func TestCompilerImportCycle(t *testing.T) {
 	}
 }
 
-func TestCompilerExample(t *testing.T) {
-	compiler := NewCompiler(os.DirFS("example"), "main.ptc")
+func TestCompilerE2EFixture(t *testing.T) {
+	compiler := NewCompiler(os.DirFS("testdata/e2e"), "main.ptc")
 
 	for _, name := range []string{"log", "http", "smpp", "strings", "json", "mysql", "postgres"} {
 		if err := compiler.RegisterModule(testModule(name)); err != nil {
@@ -180,6 +180,24 @@ func TestCompilerExample(t *testing.T) {
 	}
 }
 
+func TestCompilerRegisterModules(t *testing.T) {
+	fSys := fstest.MapFS{
+		"main.ptc": &fstest.MapFile{Data: []byte(`
+first = module("first");
+second = module("second");
+`)},
+	}
+
+	compiler := NewCompiler(fSys, "main.ptc")
+	if err := compiler.RegisterModules(testModule("first"), testModule("second")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := compiler.Compile(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCompilerRegisterModuleDuplicate(t *testing.T) {
 	compiler := NewCompiler(fstest.MapFS{}, "main.ptc")
 
@@ -189,6 +207,12 @@ func TestCompilerRegisterModuleDuplicate(t *testing.T) {
 
 	if err := compiler.RegisterModule(testModule("test")); err == nil {
 		t.Fatal("expected duplicate module error")
+	}
+
+	compiler = NewCompiler(fstest.MapFS{}, "main.ptc")
+
+	if err := compiler.RegisterModules(testModule("test"), testModule("test")); err == nil {
+		t.Fatal("expected duplicate module error from batch registration")
 	}
 }
 

@@ -1,0 +1,38 @@
+// Particle configuration for a small HTTP message service.
+//
+// POST /messages     stores a JSON message and returns its cache id.
+// GET  /messages/{id} returns a stored message.
+
+http  = module("http");
+cache = module("cache");
+json  = module("json");
+log   = module("log");
+
+server = http.Server({"address": "127.0.0.1:8080"});
+
+server.Post("/messages", func(request, response) {
+    message, err = json.Decode(request.Body);
+    if err {
+        log.Error(err);
+        response.Status = http.BadRequest;
+        response.Json({"error": "invalid JSON body"});
+        return;
+    }
+
+    id = cache.Set(message);
+    log.Info("stored message %s", [id]);
+
+    response.Status = http.Created;
+    response.Json({"id": id});
+});
+
+server.Get("/messages/{id}", func(request, response) {
+    message, found = cache.Get(request.PathValue("id"));
+    if !found {
+        response.Status = http.NotFound;
+        response.Json({"error": "message not found"});
+        return;
+    }
+
+    response.Json(message);
+});

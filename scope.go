@@ -1,18 +1,21 @@
 package particle
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 )
 
 type nameAnalysis struct {
-	file     string
-	info     *fileInfo
-	locals   map[string]bool
-	captured map[string]bool
-	assigned map[string]bool
-	bindings []map[string]bool
+	file        string
+	info        *fileInfo
+	locals      map[string]bool
+	captured    map[string]bool
+	assigned    map[string]bool
+	bindings    []map[string]bool
+	free        map[string]bool
+	freeImports map[importRef]bool
 }
 
 func (a *nameAnalysis) clone() *nameAnalysis {
@@ -43,6 +46,20 @@ func (a *nameAnalysis) snapshot() map[string]bool {
 	return captured
 }
 
+func (a *nameAnalysis) owned(name string) bool {
+	if a.locals[name] {
+		return true
+	}
+
+	for _, binding := range slices.Backward(a.bindings) {
+		if binding[name] {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (a *nameAnalysis) special(name string) bool {
 	if name == "module" || name == "exit" {
 		return true
@@ -54,8 +71,8 @@ func (a *nameAnalysis) special(name string) bool {
 }
 
 func (a *nameAnalysis) readName(name string) error {
-	for i := len(a.bindings) - 1; i >= 0; i-- {
-		if a.bindings[i][name] {
+	for _, binding := range slices.Backward(a.bindings) {
+		if binding[name] {
 			return nil
 		}
 	}
@@ -69,6 +86,10 @@ func (a *nameAnalysis) readName(name string) error {
 	}
 
 	if a.captured[name] {
+		if a.free != nil {
+			a.free[name] = true
+		}
+
 		return nil
 	}
 
@@ -80,8 +101,8 @@ func (a *nameAnalysis) assignName(name string) {
 		return
 	}
 
-	for i := len(a.bindings) - 1; i >= 0; i-- {
-		if a.bindings[i][name] {
+	for _, binding := range slices.Backward(a.bindings) {
+		if binding[name] {
 			return
 		}
 	}
@@ -300,8 +321,18 @@ func (a *nameAnalysis) expr(e expr) error {
 
 		return a.expr(n.Index)
 	case *fieldExpr:
-		if namespace, ok := n.Target.(*identExpr); ok && a.special(namespace.Name) {
-			return nil
+		if alias, ok := n.Target.(*identExpr); ok {
+			if _, imported := a.info.imports[alias.Name]; imported {
+				if a.freeImports != nil {
+					a.freeImports[importRef{Alias: alias.Name, Name: n.Name}] = true
+				}
+
+				return nil
+			}
+
+			if alias.Name == "module" || alias.Name == "exit" {
+				return nil
+			}
 		}
 
 		return a.expr(n.Target)
@@ -344,14 +375,43 @@ func (a *nameAnalysis) funcExpr(n *funcExpr) error {
 	}
 
 	child := &nameAnalysis{
-		file:     a.file,
-		info:     a.info,
-		locals:   locals.names,
-		captured: a.snapshot(),
-		assigned: assigned,
+		file:        a.file,
+		info:        a.info,
+		locals:      locals.names,
+		captured:    a.snapshot(),
+		assigned:    assigned,
+		free:        make(map[string]bool),
+		freeImports: make(map[importRef]bool),
 	}
 
-	return child.block(n.Body)
+	if err := child.block(n.Body); err != nil {
+		return err
+	}
+
+	n.Free = slices.Sorted(maps.Keys(child.free))
+
+	refs := slices.Collect(maps.Keys(child.freeImports))
+	slices.SortFunc(refs, func(left, right importRef) int {
+		return cmp.Or(cmp.Compare(left.Alias, right.Alias), cmp.Compare(left.Name, right.Name))
+	})
+
+	n.FreeImports = refs
+
+	if a.free != nil {
+		for name := range child.free {
+			if !a.owned(name) {
+				a.free[name] = true
+			}
+		}
+	}
+
+	if a.freeImports != nil {
+		for ref := range child.freeImports {
+			a.freeImports[ref] = true
+		}
+	}
+
+	return nil
 }
 
 func (r *resolver) analyzeNames() error {

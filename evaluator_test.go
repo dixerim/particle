@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -52,9 +53,10 @@ func (hardFailCallable) Call(args ...any) ([]any, error) {
 }
 
 type evaluatorHost struct {
-	recorded []any
-	object   *evaluatorObject
-	failure  error
+	recorded  []any
+	callbacks []Callable
+	object    *evaluatorObject
+	failure   error
 }
 
 func newEvaluatorHost() *evaluatorHost {
@@ -96,6 +98,26 @@ func (h *evaluatorHost) Lookup(name string) (any, bool) {
 		}), true
 	case "FailHard":
 		return hardFailCallable{}, true
+	case "Register":
+		return HostFunc(func(args ...any) ([]any, error) {
+			callback, ok := args[0].(Callable)
+			if !ok {
+				return nil, fmt.Errorf("callback expected, got %T", args[0])
+			}
+
+			h.callbacks = append(h.callbacks, callback)
+
+			return nil, nil
+		}), true
+	case "Invoke":
+		return HostFunc(func(args ...any) ([]any, error) {
+			callback, ok := args[0].(Callable)
+			if !ok {
+				return nil, fmt.Errorf("callback expected, got %T", args[0])
+			}
+
+			return callback.Call(args[1:]...)
+		}), true
 	default:
 		return nil, false
 	}
@@ -105,10 +127,8 @@ func compileTestProgram(t *testing.T, fSys fstest.MapFS, entry string, modules .
 	t.Helper()
 
 	compiler := NewCompiler(fSys, entry)
-	for _, module := range modules {
-		if err := compiler.RegisterModule(module); err != nil {
-			t.Fatal(err)
-		}
+	if err := compiler.RegisterModules(modules...); err != nil {
+		t.Fatal(err)
 	}
 
 	return compiler.Compile()
@@ -140,6 +160,27 @@ func variable(t *testing.T, ev *evaluator, name string) any {
 	}
 
 	return value
+}
+
+func sourceFS(source string) fstest.MapFS {
+	return fstest.MapFS{
+		"main.ptc": &fstest.MapFile{Data: []byte(source)},
+	}
+}
+
+func closureAt(t *testing.T, host *evaluatorHost, index int) *Closure {
+	t.Helper()
+
+	if index >= len(host.callbacks) {
+		t.Fatalf("expected callback %d, got %d", index, len(host.callbacks))
+	}
+
+	closure, ok := host.callbacks[index].(*Closure)
+	if !ok {
+		t.Fatalf("expected closure, got %T", host.callbacks[index])
+	}
+
+	return closure
 }
 
 func TestConfigureTopLevel(t *testing.T) {
@@ -520,11 +561,6 @@ func TestConfigureErrors(t *testing.T) {
 			want:   "int64 is not callable",
 		},
 		{
-			name:   "callbacks",
-			source: `handler = func() {};`,
-			want:   "callbacks are not implemented yet",
-		},
-		{
 			name:   "call error",
 			source: `test = module("test"); value = test.FailHard();`,
 			want:   "call failed",
@@ -626,5 +662,416 @@ Result = lib.Conditional;
 				t.Fatalf("expected %q, got %v", test.want, err)
 			}
 		})
+	}
+}
+
+func configureSource(t *testing.T, source string, host *evaluatorHost) *Program {
+	t.Helper()
+
+	program, err := compileTestProgram(t, sourceFS(source), "main.ptc", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = program.Configure(); err != nil {
+		t.Fatal(err)
+	}
+
+	return program
+}
+
+func TestClosureCapturesScalarAtCreation(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+value = 1;
+test.Register(func() { test.Record(value); });
+value = 2;
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(1)}) {
+		t.Fatalf("expected captured value 1, got %#v", host.recorded)
+	}
+}
+
+func TestClosureCapturesCollectionByReference(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+values = [1, 2];
+test.Register(func() { test.Record(values[0]); });
+values[0] = 3;
+`, host)
+
+	closure := closureAt(t, host, 0)
+	values := closure.captured["values"].(*Array)
+	if !values.Frozen() {
+		t.Fatal("expected captured array to be frozen")
+	}
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(3)}) {
+		t.Fatalf("expected referenced value 3, got %#v", host.recorded)
+	}
+}
+
+func TestClosureCapturesLoopBindingPerIteration(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+for item in [1, 2] {
+    test.Register(func() { test.Record(item); });
+}
+`, host)
+
+	if len(host.callbacks) != 2 {
+		t.Fatalf("expected 2 callbacks, got %d", len(host.callbacks))
+	}
+
+	for i := range host.callbacks {
+		if _, err := host.callbacks[i].Call(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(1), int64(2)}) {
+		t.Fatalf("expected per-iteration captures, got %#v", host.recorded)
+	}
+}
+
+func TestClosureInvocationLocals(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+value = 1;
+test.Register(func() {
+    local = value + 1;
+    test.Record(local);
+});
+value = 2;
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if _, ok := closure.captured["local"]; ok {
+		t.Fatal("local must not be captured")
+	}
+
+	for range 2 {
+		if _, err := closure.Call(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(2), int64(2)}) {
+		t.Fatalf("unexpected invocation results: %#v", host.recorded)
+	}
+}
+
+func TestClosureNestedCapture(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+value = 7;
+test.Register(func() {
+    inner = func() { test.Record(value); };
+    inner();
+});
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if !slices.Contains(closure.node.Free, "value") {
+		t.Fatalf("expected outer closure to capture value, got %#v", closure.node.Free)
+	}
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(7)}) {
+		t.Fatalf("expected nested capture, got %#v", host.recorded)
+	}
+}
+
+func TestClosureCapturesOuterLocal(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+test.Register(func() {
+    local = 5;
+    inner = func() { test.Record(local); };
+    inner();
+});
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if slices.Contains(closure.node.Free, "local") {
+		t.Fatalf("outer closure must not capture its own local, got %#v", closure.node.Free)
+	}
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(5)}) {
+		t.Fatalf("expected outer local capture, got %#v", host.recorded)
+	}
+}
+
+func TestClosureCapturesOnlyReadNames(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+used = 1;
+unused = 2;
+test.Register(func() { test.Record(used); });
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if _, ok := closure.captured["unused"]; ok {
+		t.Fatal("unused name must not be captured")
+	}
+
+	if _, ok := closure.captured["used"]; !ok {
+		t.Fatal("used name must be captured")
+	}
+}
+
+func TestClosureReturn(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+test.Register(func() {
+    test.Record("before");
+    return;
+    test.Record("after");
+});
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{"before"}) {
+		t.Fatalf("expected return to stop the callback, got %#v", host.recorded)
+	}
+}
+
+func TestClosureFreezesCapturedCollections(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+config = {"items": [1]};
+test.Register(func() { config["items"][0] = 2; });
+`, host)
+
+	closure := closureAt(t, host, 0)
+	mapping := closure.captured["config"].(*Map)
+	items := mapping.Get("items").(*Array)
+
+	if !mapping.Frozen() || !items.Frozen() {
+		t.Fatal("expected captured map and nested array to be frozen")
+	}
+
+	if err := mapping.Set("other", int64(1)); err == nil {
+		t.Fatal("expected frozen map write error")
+	}
+
+	if _, err := closure.Call(); err == nil || !strings.Contains(err.Error(), "array is frozen") {
+		t.Fatalf("expected frozen array error, got %v", err)
+	}
+
+	if value, err := items.Get(0); err != nil || value != int64(1) {
+		t.Fatalf("frozen array changed: %#v (%v)", value, err)
+	}
+}
+
+func TestClosureDoesNotFreezeNativeObject(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+object = test.Object();
+test.Register(func() { object.Items[0] = 9; });
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if host.object.Items.Frozen() {
+		t.Fatal("native object internals must not be frozen")
+	}
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	value, err := host.object.Items.Get(0)
+	if err != nil || value != int64(9) {
+		t.Fatalf("expected native object mutation, got %#v (%v)", value, err)
+	}
+}
+
+func TestClosureCapturesImportedMember(t *testing.T) {
+	host := newEvaluatorHost()
+
+	fSys := fstest.MapFS{
+		"main.ptc": &fstest.MapFile{Data: []byte(`
+import "./lib.ptc" as lib;
+
+test = module("test");
+test.Register(func() { test.Record(lib.Values[0]); });
+`)},
+		"lib.ptc": &fstest.MapFile{Data: []byte(`
+Values = [1];
+`)},
+	}
+
+	program, err := compileTestProgram(t, fSys, "main.ptc", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = program.Configure(); err != nil {
+		t.Fatal(err)
+	}
+
+	closure := closureAt(t, host, 0)
+	values, ok := closure.imports["lib"]["Values"].(*Array)
+	if !ok {
+		t.Fatalf("expected captured import member, got %#v", closure.imports)
+	}
+
+	if !values.Frozen() {
+		t.Fatal("expected captured import collection to be frozen")
+	}
+
+	if err = values.Set(0, int64(2)); err == nil || !strings.Contains(err.Error(), "array is frozen") {
+		t.Fatalf("expected frozen import error, got %v", err)
+	}
+
+	if _, err = closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(1)}) {
+		t.Fatalf("expected captured import value, got %#v", host.recorded)
+	}
+}
+
+func TestClosureFreezeAfterExit(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+values = [1];
+test.Register(func() { test.Record(values[0]); });
+exit();
+`, host)
+
+	closure := closureAt(t, host, 0)
+	values := closure.captured["values"].(*Array)
+	if !values.Frozen() {
+		t.Fatal("expected captured collection to be frozen after exit")
+	}
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(1)}) {
+		t.Fatalf("unexpected callback result: %#v", host.recorded)
+	}
+}
+
+func TestClosureInvokedByHost(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+test.Invoke(func(value) { test.Record(value); }, "hello");
+`, host)
+
+	if !reflect.DeepEqual(host.recorded, []any{"hello"}) {
+		t.Fatalf("expected host invocation, got %#v", host.recorded)
+	}
+}
+
+func TestClosureArity(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+test.Register(func(value) { test.Record(value); });
+`, host)
+
+	closure := closureAt(t, host, 0)
+	if _, err := closure.Call(); err == nil || !strings.Contains(err.Error(), "expects 1 arguments") {
+		t.Fatalf("expected arity error, got %v", err)
+	}
+}
+
+func TestFreezeOnlyCapturedCollections(t *testing.T) {
+	host := newEvaluatorHost()
+
+	program, err := compileTestProgram(t, sourceFS(`
+test = module("test");
+value = 1;
+captured = [1];
+uncaptured = [2];
+test.Register(func() {
+    value = 2;
+    test.Record(value + captured[0]);
+});
+`), "main.ptc", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ev := newEvaluator(program)
+	if err = ev.file(program.entry); err != nil {
+		t.Fatal(err)
+	}
+
+	ev.freeze()
+
+	if value := variable(t, ev, "value"); value != int64(1) {
+		t.Fatalf("invocation-local assignment changed the file: %#v", value)
+	}
+
+	if value := variable(t, ev, "captured").(*Array); !value.Frozen() {
+		t.Fatal("expected captured collection to be frozen")
+	}
+
+	if value := variable(t, ev, "uncaptured").(*Array); value.Frozen() {
+		t.Fatal("uncaptured collection must stay mutable")
+	}
+
+	closure := closureAt(t, host, 0)
+	if _, ok := closure.captured["value"]; ok {
+		t.Fatal("invocation-local name must not be captured")
+	}
+
+	if _, err = closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(3)}) {
+		t.Fatalf("unexpected callback result: %#v", host.recorded)
 	}
 }

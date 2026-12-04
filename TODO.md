@@ -78,20 +78,20 @@
 
 ## Callbacks and freeze
 
-- [ ] Free-variable analysis
-- [ ] Closure object: code + captured environment
-- [ ] Callback invocation frame
-- [ ] Go adapter / `Callable`
-- [ ] Invocation-local assignment and definite assignment
-- [ ] Recursive freeze of captured language collections
-- [ ] Write to frozen collection is an error
-- [ ] Native objects are not frozen recursively
+- [x] Free-variable analysis
+- [x] Closure object: code + captured environment
+- [x] Callback invocation frame
+- [x] Go adapter / `Callable`
+- [x] Invocation-local assignment and definite assignment
+- [x] Recursive freeze of captured language collections
+- [x] Write to frozen collection is an error
+- [x] Native objects are not frozen recursively
 
 ## Concurrency and end-to-end
 
-- [ ] Immutable `Program`/AST
-- [ ] Per-call frames with no shared evaluator state
-- [ ] Module thread-safety contract
-- [ ] Concurrent callback stress test
-- [ ] End-to-end test: config + test host module
-- [ ] Run `example/main.ptc` against test host modules
+- [x] Immutable `Program`/AST
+- [x] Per-call frames with no shared evaluator state
+- [x] Module thread-safety contract
+- [x] Concurrent callback stress test
+- [x] End-to-end test: config + test host module
+- [x] Run `testdata/e2e/main.ptc` against test host modules

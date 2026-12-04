@@ -23,7 +23,9 @@ lifetime, and scheduling are host concerns, not language concerns.
 > draft. Items marked _Provisional_ are current working choices that may still
 > change.
 
-See [`example/main.ptc`](example/main.ptc) for a complete configuration script.
+See [`testdata/e2e/main.ptc`](testdata/e2e/main.ptc) for the complete
+end-to-end configuration fixture. See [`example`](example) for a runnable HTTP
+message service configured by Particle.
 
 ## Contents
 
@@ -624,10 +626,10 @@ x = module("unknown");     // compile error: not registered
 ```
 
 The language does not define which names exist or what members they expose. The
-following names are **not** part of Particle; they are the modules the example
-host registers for `example/main.ptc`:
+following names are **not** part of Particle; they are the modules the e2e test
+host registers for `testdata/e2e/main.ptc`:
 
-| Native module | Members used in the example                                                    |
+| Native module | Members used in the e2e fixture                                                |
 |---------------|--------------------------------------------------------------------------------|
 | `log`         | `Error`, `Info`                                                                |
 | `http`        | `Listen`, `GET`, `POST`, `BadRequest`, `InternalServerError`, `Accepted`       |
@@ -639,7 +641,7 @@ host registers for `example/main.ptc`:
 
 Native objects expose methods and fields:
 
-| Native object     | Members used in the example               |
+| Native object     | Members used in the e2e fixture           |
 |-------------------|-------------------------------------------|
 | HTTP server       | `On`                                      |
 | HTTP request      | `Body`                                    |

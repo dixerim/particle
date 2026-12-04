@@ -1,0 +1,4 @@
+postgres = module("postgres");
+
+deliveryDB = postgres.Connect("postgresql://postgres:mysecretpassword@localhost:5432/delivery");
+deliveryDB.Ping();

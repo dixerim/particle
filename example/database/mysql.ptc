@@ -1,0 +1,4 @@
+mysql = module("mysql");
+
+legacyDB = mysql.Connect("mysql://username:password@host:port/legacy");
+legacyDB.Ping();

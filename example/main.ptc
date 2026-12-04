@@ -1,0 +1,92 @@
+import "./database/mysql.ptc" as mysql;
+import "./database/postgres.ptc" as postgres;
+
+log     = module("log");
+http    = module("http");
+smpp    = module("smpp");
+strings = module("strings")
+json    = module("json")
+
+mysql.legacyDB.Exec("DROP TABLE temp;"); // error "table `temp` not found"
+
+rows = mysql.legacyDB.Query("SELECT * FROM gateways WHERE protocol = ? AND status = ?", ["smpp", "active"]); // throws error
+
+smppGateways = {};
+
+for i, row in rows {
+    smppGateways[row["gateway_name"]] = smpp.Client({
+        "name":                row["gateway_name"],
+        "address":             row["address"],
+        "system_id":           row["system_id"],
+        "password":            row["password"],
+        "enquire_link_period": row["enquire_link_period"],
+        "reconnect_timeout":   row["reconnect_timeout"],
+    });
+
+    smppGateways[row["gateway_name"]].OnEvent(smpp.ClientConnected, func(msg) {
+            log.Info("Gateway connected: %s", [msg]);
+    });
+
+    smppGateways[row["gateway_name"]].OnEvent(smpp.ClientDisconnected, func(msg) {
+            log.Error("Gateway disconnected: %s", [msg]);
+    });
+
+    smppGateways[row["gateway_name"]].OnPDU(smpp.DeliverSM, func(src, pdu) {
+        deliveryDB.query(
+            "INSERT INTO deliveries VALUES(:source_addr, :destination_addr)",
+            {
+                ":source_addr":      strings.TrimSpace(pdu.Body.SourceAddr),
+                ":destination_addr": strings.TrimSpace(pdu.Body.DestinationAddr),
+            },
+        );
+
+        log.Info("delivery from %s saved", [src.GatewayName]);
+    });
+
+    smppGateways[row["gateway_name"]].start();
+}
+
+httpServer = http.Listen({
+    "address":         "127.0.0.1:8080",
+    "request_timeout": 1000,
+});
+
+httpServer.On(http.POST, func(request, response) {
+    err = try {
+        msg = json.Decode(request.Body);  // throws error
+    }
+    if err {
+        response.Status = http.BadRequest;
+        response.Json({
+            "status":  false,
+            "message": err,
+        });
+
+        return;
+    }
+
+    err = try {
+        response = http.GET("https://api.local/operator?id=" + msg.Operator);
+        operator = json.Decode(response.Body);
+
+        for part in smpp.SplitMessage(msg["text"]) { // returns [{smpp.SubmitSm fields}, {smpp.SubmitSm fields}, {smpp.SubmitSm fields}]
+             smppGateways[operator.Name].SubmitSM(part);
+        }
+    }
+    if err {
+        response.Status = http.InternalServerError;
+        response.Json({
+            "status":  false,
+            "message": err,
+        });
+
+        return;
+    }
+
+    response.Status = http.Accepted;
+    response.Json({
+        "status":  true,
+        "message": strings.Printf("message sent to %s", [operator.Name]),
+    });
+});
+

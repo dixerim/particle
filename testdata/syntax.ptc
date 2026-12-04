@@ -22,6 +22,8 @@ nested = {"a": [1, {"b": 2,},],};
 noop = func() {};
 
 // Assignment targets.
+indexed = [];
+object = {};
 simple = 1;
 multiple, assignment = inc.Value;
 indexed[0] = 1;
@@ -89,5 +91,15 @@ outer = func() {
 setup = func() {
     module("test");
 };
+
+for value in emptyArray {
+    exit();
+}
+
+for value in emptyArray {
+    nestedReturn = func() {
+        return;
+    };
+}
 
 exit();

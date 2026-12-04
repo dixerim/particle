@@ -69,43 +69,77 @@ main = module(name);
 	}
 }
 
-func TestCompilerModuleCannotBeShadowed(t *testing.T) {
+func TestCompilerReservedNamesCannotBeShadowed(t *testing.T) {
 	tests := []struct {
 		name  string
 		files fstest.MapFS
+		want  string
 	}{
 		{
-			name: "assignment",
+			name: "module assignment",
 			files: fstest.MapFS{
 				"main.ptc": &fstest.MapFile{Data: []byte(`module = 1;`)},
 			},
+			want: "cannot shadow module",
 		},
 		{
-			name: "func parameter",
+			name: "exit assignment",
+			files: fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(`exit = 1;`)},
+			},
+			want: "cannot shadow exit",
+		},
+		{
+			name: "module func parameter",
 			files: fstest.MapFS{
 				"main.ptc": &fstest.MapFile{Data: []byte(`main = func(module) { return; };`)},
 			},
+			want: "cannot shadow module",
 		},
 		{
-			name: "for binding",
+			name: "exit func parameter",
+			files: fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(`main = func(exit) { return; };`)},
+			},
+			want: "cannot shadow exit",
+		},
+		{
+			name: "module for binding",
 			files: fstest.MapFS{
 				"main.ptc": &fstest.MapFile{Data: []byte(`for module in [] { break; }`)},
 			},
+			want: "cannot shadow module",
 		},
 		{
-			name: "import alias",
+			name: "exit for binding",
+			files: fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(`for exit in [] { break; }`)},
+			},
+			want: "cannot shadow exit",
+		},
+		{
+			name: "module import alias",
 			files: fstest.MapFS{
 				"main.ptc": &fstest.MapFile{Data: []byte(`import "./inc.ptc" as module;`)},
 				"inc.ptc":  &fstest.MapFile{Data: []byte(`Value = 1;`)},
 			},
+			want: "cannot shadow module",
+		},
+		{
+			name: "exit import alias",
+			files: fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(`import "./inc.ptc" as exit;`)},
+				"inc.ptc":  &fstest.MapFile{Data: []byte(`Value = 1;`)},
+			},
+			want: "cannot shadow exit",
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := NewCompiler(test.files, "main.ptc").Compile()
-			if err == nil || !strings.Contains(err.Error(), "cannot shadow module") {
-				t.Fatalf("expected shadow error, got %v", err)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q, got %v", test.want, err)
 			}
 		})
 	}
@@ -266,5 +300,35 @@ func TestCompilerRejectsUnsupportedSyntax(t *testing.T) {
 		if _, err := NewCompiler(fSys, "main.ptc").Compile(); err == nil {
 			t.Fatalf("expected error for %q", source)
 		}
+	}
+}
+
+func TestCompilerControlFlowErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{"exit in callback", `main = func() { exit(); };`, "exit is not available in callbacks"},
+		{"exit with argument", `exit(1);`, "exit takes no arguments"},
+		{"exit as value", `main = exit;`, "exit must be called directly"},
+		{"return outside callback", `return;`, "return outside callback"},
+		{"break outside loop", `break;`, "break outside loop"},
+		{"continue outside loop", `continue;`, "continue outside loop"},
+		{"break in callback", `main = func() { break; };`, "break outside loop"},
+		{"continue in nested callback", `for value in [] { main = func() { continue; }; }`, "continue outside loop"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fSys := fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(test.source)},
+			}
+
+			_, err := NewCompiler(fSys, "main.ptc").Compile()
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q, got %v", test.want, err)
+			}
+		})
 	}
 }

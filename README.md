@@ -63,7 +63,8 @@ Identifiers are case-sensitive and match `[A-Za-z_][A-Za-z0-9_]*`. Keywords are
 `import`, `as`, `if`, `else`, `for`, `in`, `return`, `break`, `continue`,
 `func`, `true`, `false`, and `null`. `module` and `exit` are built-in functions,
 not keywords. `module` is restricted: it must be called directly with a string
-literal and cannot be shadowed.
+literal and cannot be shadowed. `exit` is reserved: it takes no arguments, must
+be called directly, and cannot be shadowed.
 
 ## Statements
 
@@ -264,6 +265,10 @@ rows, err = postgres.DeliveryDB.Query("..."); // read: ok
 postgres.DeliveryDB = ...;                    // error: imported names are read-only
 ```
 
+Reading a name that is not declared in the current file, captured from an
+enclosing callback, or reached through an import namespace is a compile-time
+error. A callback-local name must be assigned before it is read.
+
 ## Control flow
 
 ### if
@@ -328,14 +333,16 @@ Labels are not defined: `break` and `continue` always affect the nearest loop.
 
 ### return
 
-`return;` exits the current callback early.
+`return;` exits the current callback early. At top level it is a compile-time
+error.
 
 ### exit
 
-`exit();` aborts configuration. It takes no arguments and exists only during
-the configuration phase: it is not available at runtime and is only valid
-outside `func` bodies. Inside a callback, use `return;` to stop that callback.
-The host decides how to report the aborted configuration.
+`exit();` aborts configuration. It takes no arguments, must be called directly,
+and cannot be shadowed. It exists only during the configuration phase: it is not
+available at runtime and is only valid outside `func` bodies. Inside a callback,
+use `return;` to stop that callback. The host decides how to report the aborted
+configuration.
 
 ```ptc
 err = mysql.LegacyDB.Exec("...");
@@ -500,7 +507,9 @@ not apply to them.
 
 _Provisional:_ an import alias is a namespace, not a first-class value. It can
 only be used as `ns.Name`, is immutable and read-only, and cannot be assigned
-to.
+to. Aliases are unique within a file and cannot be shadowed by a local name.
+`Name` must be a public top-level declaration of the imported file; private and
+unknown names are compile-time errors.
 
 A source file is parsed together with the importing file. Its top-level code
 becomes part of the script's execution units, and its public names become

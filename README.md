@@ -1,15 +1,21 @@
 # Particle
 
-Particle is the configuration language for FreeMAS, a programmable SMS message
-processing server. A Particle script configures native modules, wires them
-together, and registers event handlers. The language itself defines no standard
-modules; modules are provided by the embedding environment.
+Particle is an extensible configuration language for event-driven servers. A
+Particle script configures native modules, wires them together, and registers
+event handlers. The language itself defines no standard modules; modules are
+provided by the embedding environment.
 
 Particle is not a general-purpose programming language and has no autonomous
 runtime or event loop: a script is parsed into execution units that the Go host
 runs. During configuration it builds module state and registers callbacks;
-afterwards modules invoke those callbacks through the evaluator. Concurrency,
-process lifetime, and scheduling are host concerns, not language concerns.
+afterwards modules invoke those callbacks through the evaluator.
+
+Once configuration ends, the compiled program and its captured environment are
+frozen and read-only. Callback invocations use private frames and do not share
+evaluator state, so they can be called concurrently from many goroutines
+without a global VM lock. Mutable runtime state belongs to modules, which own
+their synchronization. Concurrency, process lifetime, and scheduling are host
+concerns, not language concerns.
 
 > **Status:** experimental. This document is the language reference and a design
 > draft. Items marked _Provisional_ are current working choices that may still
@@ -53,7 +59,7 @@ Whitespace separates tokens and is otherwise insignificant.
 
 Identifiers are case-sensitive and match `[A-Za-z_][A-Za-z0-9_]*`. Keywords are
 `import`, `as`, `if`, `else`, `for`, `in`, `return`, `break`, `continue`,
-`func`, `true`, `false`, and `nil`. `module` and `exit` are built-in functions,
+`func`, `true`, `false`, and `null`. `module` and `exit` are built-in functions,
 not keywords. `module` is restricted: it must be called directly with a string
 literal and cannot be shadowed.
 
@@ -88,19 +94,23 @@ handler = func(request, response) {
 
 | Type          | Examples                            | Notes                                      |
 |---------------|-------------------------------------|--------------------------------------------|
-| `nil`         | `nil`                               | absence of a value; falsey                 |
+| `null`        | `null`                              | absence of a value; falsey                 |
 | `bool`        | `true`, `false`                     |                                            |
 | number        | `0`, `42`, `3.14`                   | _Provisional:_ decimal integers and floats |
 | string        | `"hello"`                           | UTF-8; escaped or raw                      |
 | array         | `[1, 2, 3]`                         | ordered, mutable                           |
 | map           | `{"a": 1, "b": 2}`                  | key/value, mutable                         |
 | callback      | `func(x) { ... }`                   | passed to native modules                   |
-| error         | returned by fallible module methods | truthy when non-`nil`                      |
+| error         | returned by fallible module methods | truthy when non-`null`                     |
 | native object | `mysql.LegacyDB`, `httpServer`      | returned by native modules                 |
 
 _Provisional:_ arrays, maps, and native objects use reference semantics.
 Assigning an array or map copies the reference, not the contents. Scalars are
 immutable.
+
+During configuration, arrays and maps are mutable. When configuration ends, all
+captured values are frozen and read-only. Values created inside a callback are
+local to that invocation.
 
 Data-model details such as numeric width, map key equality, iteration order, and
 error representation come from the Go values exposed by modules. Particle does
@@ -150,7 +160,7 @@ Particle supports implicit boolean evaluation. Empty values are considered
 
 | Value                    | Boolean evaluation |
 |--------------------------|--------------------|
-| `nil`                    | `false`            |
+| `null`                   | `false`            |
 | `false`                  | `false`            |
 | `true`                   | `true`             |
 | Zero number (`0`, `0.0`) | `false`            |
@@ -161,8 +171,8 @@ Particle supports implicit boolean evaluation. Empty values are considered
 | Non-empty array          | `true`             |
 | Empty map (`{}`)         | `false`            |
 | Non-empty map            | `true`             |
-| Non-nil error            | `true`             |
-| Non-nil native object    | `true`             |
+| Non-null error           | `true`             |
+| Non-null native object   | `true`             |
 | Callback                 | `true`             |
 
 These rules apply consistently to conditional statements and logical operators (`!`, `&&`, `||`).
@@ -185,7 +195,7 @@ if request.Body {
 
 Implicit boolean evaluation does not affect explicit equality comparisons (`==`,
 `!=`). Values of different types are not considered equal merely because they
-have the same boolean evaluation. For example, `0`, `""`, `[]`, and `nil` all
+have the same boolean evaluation. For example, `0`, `""`, `[]`, and `null` all
 evaluate to `false`, but are not equal to each other.
 
 ## Operators
@@ -239,7 +249,8 @@ value` requires an existing index; out-of-range assignment is an error.
 
 A source file is a namespace. Within the current file, `x = ...` creates `x` if
 it does not exist, or assigns to it if it does. Every name in the current file is
-writable from that file.
+writable from that file during the configuration phase. Inside a callback,
+captured names are read-only; see [Callbacks](#callbacks).
 
 Names from another source file follow the visibility rules: private (lowercase)
 names are not visible at all, and public (uppercase) names are visible through
@@ -344,7 +355,7 @@ Functions are used as callbacks passed to native modules:
 
 ```ptc
 httpServer.On(http.POST, func(request, response) {
-    log.Info("request: %s", [request["path"]]);
+    log.Info("request body: %s", [request.Body]);
     response.Json({"ok": true});
 });
 ```
@@ -360,7 +371,8 @@ created, it captures the free variables it reads from the file:
 - a callback-local name must be assigned before it is read.
 
 This is what makes callbacks safe as runtime objects: they carry a small
-captured environment, not a live reference to the whole file namespace. A module
+captured environment, not a live reference to the whole file namespace. When
+configuration ends, the captured environment is frozen and read-only. A module
 stores a Go adapter that calls the evaluator with the callback object; Go itself
 does not interpret Particle code.
 
@@ -371,11 +383,19 @@ httpServer.On(http.POST, func(request, response) {
 });
 ```
 
-`log`, `smppGateways`, `postgres`, and other file-level handles are captured by
-reference when the callback is created.
+`log`, `smppGateways`, `postgres.DeliveryDB`, and other file-level handles are
+captured by reference when the callback is created.
 
-Mutable state shared across invocations must live in a map or native object
-captured by reference; captured scalars are isolated.
+Inside a callback, assignments whose root is a captured value are compile-time
+errors: captured scalars, map entries, array elements, and native object fields
+are read-only. Parameters and invocation-local names are writable. Local maps
+and arrays created inside the callback are mutable for that invocation.
+
+Method calls on captured native objects are allowed; they may mutate module
+state.
+
+Shared mutable state must live in a module, not in captured configuration.
+Modules must treat captured configuration values as read-only.
 
 _Provisional:_ arguments are passed by value for scalars and by reference for
 arrays, maps, and native objects.
@@ -401,11 +421,23 @@ gateways["gamma"] = "10.0.0.3";
 Maps are indexed with `[]`. Dot access is reserved for native objects and native
 modules (see [Access](#access)).
 
-Reading a missing map key or an out-of-range array index is an error, never
-`nil`. When the container shape is statically known (literals and configuration
-values), the compiler rejects the access. For dynamic values produced by modules (database rows, decoded JSON), the
-error is raised when the execution unit
-runs.
+All maps are dynamic: their keys are not known to the compiler. Reading a
+missing key evaluates to `null`.
+
+Out-of-range array access is an error, never `null`.
+
+```ptc
+if msg["Operator"] {
+    ...
+}
+
+if msg["Operator"] != null {
+    ...
+}
+```
+
+`if msg["Operator"]` is a truthiness check: a present `""`, `0`, or `false` is
+also falsey. Use `msg["Operator"] != null` to check presence.
 
 ## Imports and visibility
 
@@ -473,9 +505,8 @@ This distinction is deliberate: `.` never reads a map key, even if the key looks
 like an identifier. Source-file namespaces also use `.` (`postgres.DeliveryDB`),
 but a namespace is resolved at compile time and is not a map value.
 
-Indexing a map with a key that is not present, or an array with an out-of-range
-index, is an error: compile-time when the shape is known, execution-time
-otherwise. It never evaluates to `nil`.
+Indexing a map with a missing key evaluates to `null`. Out-of-range array access
+is an error.
 
 ## Errors
 
@@ -496,7 +527,7 @@ if err {
 }
 ```
 
-`nil` means "no error". A non-`nil` error is truthy, so `if err` is the standard
+`null` means "no error". A non-`null` error is truthy, so `if err` is the standard
 check. `if !err` means success.
 
 Errors may be ignored; there is no compiler warning for an unchecked error.
@@ -509,25 +540,33 @@ formatted like other values.
 
 A Particle script has two phases.
 
-**Configuration phase.** The entry file is parsed and its top-level execution
-units run. This builds module state: connections, servers, clients, and
-registered callbacks. The phase ends when the entry file finishes or `exit()` is
-called.
+**Configuration phase.** The entry file and its imported source files are
+parsed; their top-level execution units run. This builds module state:
+connections, servers, clients, and registered callbacks. The phase ends when the
+entry file finishes or `exit()` is called.
+
+Module methods called during configuration may initialize state, but they must
+not dispatch callbacks or serve external events until configuration ends.
 
 **Callback execution phase.** The script has no event loop of its own. Modules
 run on their own and, when an event occurs, invoke a registered callback. A
 callback is a runtime object containing compiled code and a captured environment (see [Callbacks](#callbacks)). The
 module calls it through the evaluator, which
-pushes a frame and runs the callback body.
+pushes a private frame and runs the callback body.
 
-Callbacks manage module state by calling module methods. Shared script state
-must live in maps or native objects captured by reference. There is no
+Each invocation gets its own frame: parameters, locals, and temporaries. The
+compiled code and the captured environment are frozen and read-only, and the
+evaluator keeps no shared mutable stack or global state. Callbacks can therefore
+be invoked concurrently from multiple goroutines without a global evaluator
+lock.
+
+Mutable runtime state belongs to modules. A module method that mutates state
+must be safe for concurrent calls or synchronize internally. There is no
 autonomous script loop; if periodic work is needed, a module must drive it by
 invoking a callback.
 
 The language does not define a concurrency model or process lifetime; those are
-decided by the Go host. The evaluator may be serialized or synchronized by the
-host.
+decided by the Go host.
 
 ## Native modules
 
@@ -545,13 +584,13 @@ Module lookup is strict:
   does not compile.
 
 ```ptc
-log = module("log");       // ok: registered by FreeMAS
+log = module("log");       // ok: registered by the host
 x = module("unknown");     // compile error: not registered
 ```
 
 The language does not define which names exist or what members they expose. The
-following names are **not** part of Particle; they are the modules registered by
-FreeMAS and used by `example/main.ptc`:
+following names are **not** part of Particle; they are the modules the example
+host registers for `example/main.ptc`:
 
 | Native module | Members used in the example                                                    |
 |---------------|--------------------------------------------------------------------------------|
@@ -587,6 +626,14 @@ strings.Printf("message sent to %s", [operator["Name"]]);
 ```
 
 This is a native-module convention, not a language-level variadic syntax.
+More generally, a native method that needs variable arguments accepts a final
+array or map and interprets it; Particle does not spread arguments implicitly.
+Host modules that serialize values, such as `response.Json`, must handle `error`
+values.
+
+Maps are Go maps exposed by modules. A lookup uses Go's comma-ok form: a missing
+key becomes Particle `null`. A present key with a Go `nil` value also becomes
+`null`.
 
 ## Grammar
 
@@ -625,7 +672,7 @@ unary        = "!" unary | postfix ;
 postfix      = primary { "(" [ expr { "," expr } [ "," ] ] ")"
                        | "[" expr "]"
                        | "." ident } ;
-primary      = "nil" | "true" | "false" | number | string
+primary      = "null" | "true" | "false" | number | string
              | ident
              | "(" expr ")"
              | array

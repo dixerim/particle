@@ -1,19 +1,21 @@
+// Source files are compiled together with the entry file.
 import "./database/mysql.ptc" as mysql;
 import "./database/postgres.ptc" as postgres;
 
+// Native modules are provided by the embedding environment.
 log     = module("log");
 http    = module("http");
 smpp    = module("smpp");
-strings = module("strings")
-json    = module("json")
+strings = module("strings");
+json    = module("json");
 
-err = mysql.legacyDB.Exec("DROP TABLE temp;");
+err = mysql.LegacyDB.Exec("DROP TABLE temp;");
 if err {
     log.Error(err);
     exit();
 }
 
-rows, err = mysql.legacyDB.Query("SELECT * FROM gateways WHERE protocol = ? AND status = ?", ["smpp", "active"]);
+rows, err = mysql.LegacyDB.Query("SELECT * FROM gateways WHERE protocol = ? AND status = ?", ["smpp", "active"]);
 if err {
    log.Error(err);
    exit();
@@ -21,7 +23,7 @@ if err {
 
 smppGateways = {};
 
-for i, row in rows {
+for row in rows {
     smppGateways[row["gateway_name"]] = smpp.Client({
         "name":                row["gateway_name"],
         "address":             row["address"],
@@ -40,7 +42,7 @@ for i, row in rows {
     });
 
     smppGateways[row["gateway_name"]].OnPDU(smpp.DeliverSM, func(src, pdu) {
-        deliveryDB.query(
+        postgres.DeliveryDB.Query(
             "INSERT INTO deliveries VALUES(:source_addr, :destination_addr)",
             {
                 ":source_addr":      strings.TrimSpace(pdu.Body.SourceAddr),
@@ -51,7 +53,7 @@ for i, row in rows {
         log.Info("delivery from %s saved", [src.GatewayName]);
     });
 
-    smppGateways[row["gateway_name"]].start();
+    smppGateways[row["gateway_name"]].Start();
 }
 
 httpServer = http.Listen({
@@ -71,7 +73,7 @@ httpServer.On(http.POST, func(request, response) {
         return;
     }
 
-    operatorResp, err = http.GET("https://api.local/operator?id=" + msg.Operator);
+    operatorResp, err = http.GET("https://api.local/operator?id=" + msg["Operator"]);
     if err {
         response.Status = http.InternalServerError;
         response.Json({
@@ -94,7 +96,7 @@ httpServer.On(http.POST, func(request, response) {
     }
 
     for part in smpp.SplitMessage(msg["text"]) { // returns [{smpp.SubmitSm fields}, {smpp.SubmitSm fields}, {smpp.SubmitSm fields}]
-        err = smppGateways[operator.Name].SubmitSM(part);
+        err = smppGateways[operator["Name"]].SubmitSM(part);
         if err {
             response.Status = http.InternalServerError;
             response.Json({
@@ -109,7 +111,6 @@ httpServer.On(http.POST, func(request, response) {
     response.Status = http.Accepted;
     response.Json({
         "status":  true,
-        "message": strings.Printf("message sent to %s", [operator.Name]),
+        "message": strings.Printf("message sent to %s", [operator["Name"]]),
     });
 });
-

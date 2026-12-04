@@ -1,12 +1,14 @@
+// Source file: wraps the native module "mysql" and exports a configured object.
+log = module("log");
 mysql = module("mysql");
 
-legacyDB, err = mysql.Connect("mysql://username:password@host:port/legacy");
+LegacyDB, err = mysql.Connect("mysql://username:password@host:port/legacy");
 if err {
     log.Error(err);
     exit();
 }
 
-err = legacyDB.Ping();
+err = LegacyDB.Ping();
 if err {
     log.Error(err);
     exit();

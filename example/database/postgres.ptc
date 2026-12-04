@@ -1,12 +1,14 @@
+// Source file: wraps the native module "postgres" and exports a configured object.
+log = module("log");
 postgres = module("postgres");
 
-deliveryDB, err = postgres.Connect("postgresql://postgres:mysecretpassword@localhost:5432/delivery");
+DeliveryDB, err = postgres.Connect("postgresql://postgres:mysecretpassword@localhost:5432/delivery");
 if err {
     log.Error(err);
     exit();
 }
 
-err = deliveryDB.Ping();
+err = DeliveryDB.Ping();
 if err {
     log.Error(err);
     exit();

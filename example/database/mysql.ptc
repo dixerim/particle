@@ -1,4 +1,13 @@
 mysql = module("mysql");
 
-legacyDB = mysql.Connect("mysql://username:password@host:port/legacy");
-legacyDB.Ping();
+legacyDB, err = mysql.Connect("mysql://username:password@host:port/legacy");
+if err {
+    log.Error(err);
+    exit();
+}
+
+err = legacyDB.Ping();
+if err {
+    log.Error(err);
+    exit();
+}

@@ -7,9 +7,17 @@ smpp    = module("smpp");
 strings = module("strings")
 json    = module("json")
 
-mysql.legacyDB.Exec("DROP TABLE temp;"); // error "table `temp` not found"
+err = mysql.legacyDB.Exec("DROP TABLE temp;");
+if err {
+    log.Error(err);
+    exit();
+}
 
-rows = mysql.legacyDB.Query("SELECT * FROM gateways WHERE protocol = ? AND status = ?", ["smpp", "active"]); // throws error
+rows, err = mysql.legacyDB.Query("SELECT * FROM gateways WHERE protocol = ? AND status = ?", ["smpp", "active"]);
+if err {
+   log.Error(err);
+   exit();
+}
 
 smppGateways = {};
 
@@ -52,9 +60,7 @@ httpServer = http.Listen({
 });
 
 httpServer.On(http.POST, func(request, response) {
-    err = try {
-        msg = json.Decode(request.Body);  // throws error
-    }
+    msg, err = json.Decode(request.Body);
     if err {
         response.Status = http.BadRequest;
         response.Json({
@@ -65,14 +71,7 @@ httpServer.On(http.POST, func(request, response) {
         return;
     }
 
-    err = try {
-        response = http.GET("https://api.local/operator?id=" + msg.Operator);
-        operator = json.Decode(response.Body);
-
-        for part in smpp.SplitMessage(msg["text"]) { // returns [{smpp.SubmitSm fields}, {smpp.SubmitSm fields}, {smpp.SubmitSm fields}]
-             smppGateways[operator.Name].SubmitSM(part);
-        }
-    }
+    response, err = http.GET("https://api.local/operator?id=" + msg.Operator);
     if err {
         response.Status = http.InternalServerError;
         response.Json({
@@ -81,6 +80,30 @@ httpServer.On(http.POST, func(request, response) {
         });
 
         return;
+    }
+
+    operator, err = json.Decode(response.Body);
+    if err {
+        response.Status = http.InternalServerError;
+        response.Json({
+            "status":  false,
+            "message": err,
+        });
+
+        return;
+    }
+
+    for part in smpp.SplitMessage(msg["text"]) { // returns [{smpp.SubmitSm fields}, {smpp.SubmitSm fields}, {smpp.SubmitSm fields}]
+        err = smppGateways[operator.Name].SubmitSM(part);
+        if err {
+            response.Status = http.InternalServerError;
+            response.Json({
+                "status":  false,
+                "message": err,
+            });
+
+            return;
+        }
     }
 
     response.Status = http.Accepted;

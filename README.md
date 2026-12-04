@@ -10,12 +10,14 @@ runtime or event loop: a script is parsed into execution units that the Go host
 runs. During configuration it builds module state and registers callbacks;
 afterwards modules invoke those callbacks through the evaluator.
 
-Once configuration ends, the compiled program and its captured environment are
-frozen and read-only. Callback invocations use private frames and do not share
-evaluator state, so they can be called concurrently from many goroutines
-without a global VM lock. Mutable runtime state belongs to modules, which own
-their synchronization. Concurrency, process lifetime, and scheduling are host
-concerns, not language concerns.
+Once configuration ends, the compiled program and the language collections
+reachable from captured environments are recursively frozen and read-only.
+Native objects are not frozen recursively; their internal state is the
+responsibility of the Go modules that expose them. Callback invocations use
+private frames and do not share evaluator state, so they can be called
+concurrently from many goroutines without a global VM lock. Mutable runtime
+state belongs to modules, which own their synchronization. Concurrency, process
+lifetime, and scheduling are host concerns, not language concerns.
 
 > **Status:** experimental. This document is the language reference and a design
 > draft. Items marked _Provisional_ are current working choices that may still
@@ -98,8 +100,8 @@ handler = func(request, response) {
 | `bool`        | `true`, `false`                     |                                            |
 | number        | `0`, `42`, `3.14`                   | _Provisional:_ decimal integers and floats |
 | string        | `"hello"`                           | UTF-8; escaped or raw                      |
-| array         | `[1, 2, 3]`                         | ordered, mutable                           |
-| map           | `{"a": 1, "b": 2}`                  | key/value, mutable                         |
+| array         | `[1, 2, 3]`                         | ordered; mutable or frozen                 |
+| map           | `{"a": 1, "b": 2}`                  | key/value; mutable or frozen               |
 | callback      | `func(x) { ... }`                   | passed to native modules                   |
 | error         | returned by fallible module methods | truthy when non-`null`                     |
 | native object | `mysql.LegacyDB`, `httpServer`      | returned by native modules                 |
@@ -108,9 +110,8 @@ _Provisional:_ arrays, maps, and native objects use reference semantics.
 Assigning an array or map copies the reference, not the contents. Scalars are
 immutable.
 
-During configuration, arrays and maps are mutable. When configuration ends, all
-captured values are frozen and read-only. Values created inside a callback are
-local to that invocation.
+There is one array type and one map type. A collection is either mutable or
+frozen. See [Collection state](#collection-state).
 
 Data-model details such as numeric width, map key equality, iteration order, and
 error representation come from the Go values exposed by modules. Particle does
@@ -372,9 +373,9 @@ created, it captures the free variables it reads from the file:
 
 This is what makes callbacks safe as runtime objects: they carry a small
 captured environment, not a live reference to the whole file namespace. When
-configuration ends, the captured environment is frozen and read-only. A module
-stores a Go adapter that calls the evaluator with the callback object; Go itself
-does not interpret Particle code.
+configuration ends, captured language collections are recursively frozen;
+native objects are not frozen. A module stores a Go adapter that calls the
+evaluator with the callback object; Go itself does not interpret Particle code.
 
 ```ptc
 httpServer.On(http.POST, func(request, response) {
@@ -386,16 +387,17 @@ httpServer.On(http.POST, func(request, response) {
 `log`, `smppGateways`, `postgres.DeliveryDB`, and other file-level handles are
 captured by reference when the callback is created.
 
-Inside a callback, assignments whose root is a captured value are compile-time
-errors: captured scalars, map entries, array elements, and native object fields
-are read-only. Parameters and invocation-local names are writable. Local maps
-and arrays created inside the callback are mutable for that invocation.
+Inside a callback, captured language collections are frozen: writes to captured
+map entries and array elements are errors. Parameters and invocation-local
+names are writable. Collections created inside the callback are mutable and
+belong to that invocation.
 
-Method calls on captured native objects are allowed; they may mutate module
-state.
+Native objects are not frozen by the language. Their methods and fields are
+governed by the Go module that exposes them, and the module is responsible for
+their internal state.
 
 Shared mutable state must live in a module, not in captured configuration.
-Modules must treat captured configuration values as read-only.
+Modules must not mutate captured language collections.
 
 _Provisional:_ arguments are passed by value for scalars and by reference for
 arrays, maps, and native objects.
@@ -421,7 +423,7 @@ gateways["gamma"] = "10.0.0.3";
 Maps are indexed with `[]`. Dot access is reserved for native objects and native
 modules (see [Access](#access)).
 
-All maps are dynamic: their keys are not known to the compiler. Reading a
+Maps are open key/value collections: there is no fixed key set. Reading a
 missing key evaluates to `null`.
 
 Out-of-range array access is an error, never `null`.
@@ -438,6 +440,23 @@ if msg["Operator"] != null {
 
 `if msg["Operator"]` is a truthiness check: a present `""`, `0`, or `false` is
 also falsey. Use `msg["Operator"] != null` to check presence.
+
+### Collection state
+
+During configuration, collections are mutable. When configuration ends, every
+language collection reachable from captured environments is recursively
+frozen. Freezing applies to the collection object, not to the variable name:
+creating another reference to a frozen collection does not make it mutable.
+
+Collections created inside a callback are mutable and belong to that
+invocation.
+
+Native objects are not frozen recursively: the language does not traverse
+their internal state. That state is the responsibility of the Go module that
+exposes the object.
+
+Mutability is implicit and has no syntax: freezing is automatic and transparent
+to the script. A write to a frozen collection is an error.
 
 ## Imports and visibility
 
@@ -555,10 +574,10 @@ module calls it through the evaluator, which
 pushes a private frame and runs the callback body.
 
 Each invocation gets its own frame: parameters, locals, and temporaries. The
-compiled code and the captured environment are frozen and read-only, and the
-evaluator keeps no shared mutable stack or global state. Callbacks can therefore
-be invoked concurrently from multiple goroutines without a global evaluator
-lock.
+compiled code and captured language collections are frozen and read-only;
+native objects are not frozen recursively. The evaluator keeps no shared
+mutable stack or global state. Callbacks can therefore be invoked concurrently
+from multiple goroutines without a global evaluator lock.
 
 Mutable runtime state belongs to modules. A module method that mutates state
 must be safe for concurrent calls or synchronize internally. There is no

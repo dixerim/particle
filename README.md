@@ -5,8 +5,10 @@ processing server. A Particle script configures native modules, wires them
 together, and registers event handlers. The language itself defines no standard
 modules; modules are provided by the embedding environment.
 
-Particle is not a general-purpose programming language and has no runtime of its
-own: a script is parsed into execution units that the Go host runs. Concurrency,
+Particle is not a general-purpose programming language and has no autonomous
+runtime or event loop: a script is parsed into execution units that the Go host
+runs. During configuration it builds module state and registers callbacks;
+afterwards modules invoke those callbacks through the evaluator. Concurrency,
 process lifetime, and scheduling are host concerns, not language concerns.
 
 > **Status:** experimental. This document is the language reference and a design
@@ -347,9 +349,33 @@ httpServer.On(http.POST, func(request, response) {
 });
 ```
 
-A callback receives its parameters from the module and can read the file's
-configuration and module handles. It is an execution unit, not a separate scope
-model.
+A callback receives its parameters from the module. When the `func` literal is
+created, it captures the free variables it reads from the file:
+
+- scalars are copied by value;
+- arrays, maps, and native objects are copied as references;
+- names assigned inside the callback are local to each invocation and do not
+  affect the file or other invocations;
+- a free variable must be defined before the callback literal;
+- a callback-local name must be assigned before it is read.
+
+This is what makes callbacks safe as runtime objects: they carry a small
+captured environment, not a live reference to the whole file namespace. A module
+stores a Go adapter that calls the evaluator with the callback object; Go itself
+does not interpret Particle code.
+
+```ptc
+httpServer.On(http.POST, func(request, response) {
+    msg, err = json.Decode(request.Body); // msg and err are invocation-local
+    ...
+});
+```
+
+`log`, `smppGateways`, `postgres`, and other file-level handles are captured by
+reference when the callback is created.
+
+Mutable state shared across invocations must live in a map or native object
+captured by reference; captured scalars are isolated.
 
 _Provisional:_ arguments are passed by value for scalars and by reference for
 arrays, maps, and native objects.
@@ -481,9 +507,27 @@ formatted like other values.
 
 ## Execution model
 
-A Particle script is parsed into execution units. The language does not define a
-runtime, a concurrency model, or a process lifetime; those are decided by the Go
-host that executes the units. Concurrency is therefore not a language question.
+A Particle script has two phases.
+
+**Configuration phase.** The entry file is parsed and its top-level execution
+units run. This builds module state: connections, servers, clients, and
+registered callbacks. The phase ends when the entry file finishes or `exit()` is
+called.
+
+**Callback execution phase.** The script has no event loop of its own. Modules
+run on their own and, when an event occurs, invoke a registered callback. A
+callback is a runtime object containing compiled code and a captured environment (see [Callbacks](#callbacks)). The
+module calls it through the evaluator, which
+pushes a frame and runs the callback body.
+
+Callbacks manage module state by calling module methods. Shared script state
+must live in maps or native objects captured by reference. There is no
+autonomous script loop; if periodic work is needed, a module must drive it by
+invoking a callback.
+
+The language does not define a concurrency model or process lifetime; those are
+decided by the Go host. The evaluator may be serialized or synchronized by the
+host.
 
 ## Native modules
 

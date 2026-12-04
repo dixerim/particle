@@ -71,7 +71,7 @@ httpServer.On(http.POST, func(request, response) {
         return;
     }
 
-    response, err = http.GET("https://api.local/operator?id=" + msg.Operator);
+    operatorResp, err = http.GET("https://api.local/operator?id=" + msg.Operator);
     if err {
         response.Status = http.InternalServerError;
         response.Json({
@@ -82,7 +82,7 @@ httpServer.On(http.POST, func(request, response) {
         return;
     }
 
-    operator, err = json.Decode(response.Body);
+    operator, err = json.Decode(operatorResp.Body);
     if err {
         response.Status = http.InternalServerError;
         response.Json({

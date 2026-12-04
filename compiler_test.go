@@ -87,25 +87,11 @@ func TestCompilerReservedNamesCannotBeShadowed(t *testing.T) {
 			want: "cannot shadow module",
 		},
 		{
-			name: "exit assignment",
-			files: fstest.MapFS{
-				"main.ptc": &fstest.MapFile{Data: []byte(`exit = 1;`)},
-			},
-			want: "cannot shadow exit",
-		},
-		{
 			name: "module func parameter",
 			files: fstest.MapFS{
 				"main.ptc": &fstest.MapFile{Data: []byte(`main = func(module) { return; };`)},
 			},
 			want: "cannot shadow module",
-		},
-		{
-			name: "exit func parameter",
-			files: fstest.MapFS{
-				"main.ptc": &fstest.MapFile{Data: []byte(`main = func(exit) { return; };`)},
-			},
-			want: "cannot shadow exit",
 		},
 		{
 			name: "module for binding",
@@ -115,27 +101,12 @@ func TestCompilerReservedNamesCannotBeShadowed(t *testing.T) {
 			want: "cannot shadow module",
 		},
 		{
-			name: "exit for binding",
-			files: fstest.MapFS{
-				"main.ptc": &fstest.MapFile{Data: []byte(`for exit in [] { break; }`)},
-			},
-			want: "cannot shadow exit",
-		},
-		{
 			name: "module import alias",
 			files: fstest.MapFS{
 				"main.ptc": &fstest.MapFile{Data: []byte(`import "./inc.ptc" as module;`)},
 				"inc.ptc":  &fstest.MapFile{Data: []byte(`Value = 1;`)},
 			},
 			want: "cannot shadow module",
-		},
-		{
-			name: "exit import alias",
-			files: fstest.MapFS{
-				"main.ptc": &fstest.MapFile{Data: []byte(`import "./inc.ptc" as exit;`)},
-				"inc.ptc":  &fstest.MapFile{Data: []byte(`Value = 1;`)},
-			},
-			want: "cannot shadow exit",
 		},
 	}
 
@@ -337,10 +308,11 @@ func TestCompilerControlFlowErrors(t *testing.T) {
 		source string
 		want   string
 	}{
-		{"exit in callback", `main = func() { exit(); };`, "exit is not available in callbacks"},
-		{"exit with argument", `exit(1);`, "exit takes no arguments"},
-		{"exit as value", `main = exit;`, "exit must be called directly"},
-		{"return outside callback", `return;`, "return outside callback"},
+		{"removed exit builtin", `exit();`, `undefined name "exit"`},
+		{"undefined return operand", `return missing;`, `undefined name "missing"`},
+		{"unassigned return operand", `return value; value = null;`, `"value" is used before assignment`},
+		{"unassigned callback return operand", `run = func() { return value; value = null; };`, `"value" is used before assignment`},
+		{"return with multiple operands", `return null, null;`, `expected ";"`},
 		{"break outside loop", `break;`, "break outside loop"},
 		{"continue outside loop", `continue;`, "continue outside loop"},
 		{"break in callback", `main = func() { break; };`, "break outside loop"},

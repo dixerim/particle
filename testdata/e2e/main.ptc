@@ -12,13 +12,13 @@ json    = module("json");
 err = mysql.LegacyDB.Exec("DROP TABLE temp;");
 if err {
     log.Error(err);
-    exit();
+    return err;
 }
 
 rows, err = mysql.LegacyDB.Query("SELECT * FROM gateways WHERE protocol = ? AND status = ?", ["smpp", "active"]);
 if err {
    log.Error(err);
-   exit();
+   return err;
 }
 
 smppGateways = {};

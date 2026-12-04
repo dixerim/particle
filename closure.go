@@ -1,9 +1,6 @@
 package particle
 
-import (
-	"errors"
-	"fmt"
-)
+import "fmt"
 
 // Closure is a Particle callback with its captured environment.
 type Closure struct {
@@ -44,18 +41,12 @@ func (c *Closure) Call(args ...any) ([]any, error) {
 	}
 
 	ev := newEvaluator(c.program)
-	ev.callback = true
 
 	err := ev.block(scope, c.node.Body)
 
-	switch {
-	case errors.Is(err, errReturn):
-		return nil, nil
-	case errors.Is(err, errExit):
-		return nil, fmt.Errorf("exit is not available in callbacks")
-	case err != nil:
+	if err != nil && err != errReturn {
 		return nil, fmt.Errorf("%s: %w", c.file, err)
-	default:
-		return nil, nil
 	}
+
+	return nil, nil
 }

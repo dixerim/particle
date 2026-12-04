@@ -321,32 +321,27 @@ func (ev *evaluator) equal(left, right any) bool {
 }
 
 func (ev *evaluator) callExpr(scope *fileScope, node *callExpr) ([]any, error) {
-	if callee, ok := node.Callee.(*identExpr); ok {
-		switch callee.Name {
-		case "module":
-			if len(node.Args) != 1 {
-				return nil, fmt.Errorf("module expects one string literal")
-			}
-
-			argument, err := ev.value(scope, node.Args[0])
-			if err != nil {
-				return nil, err
-			}
-
-			name, ok := argument.(string)
-			if !ok {
-				return nil, fmt.Errorf("module name must be a string")
-			}
-
-			module, ok := ev.program.modules[name]
-			if !ok {
-				return nil, fmt.Errorf("module %q is not registered", name)
-			}
-
-			return []any{module}, nil
-		case "exit":
-			return nil, errExit
+	if callee, ok := node.Callee.(*identExpr); ok && callee.Name == "module" {
+		if len(node.Args) != 1 {
+			return nil, fmt.Errorf("module expects one string literal")
 		}
+
+		argument, err := ev.value(scope, node.Args[0])
+		if err != nil {
+			return nil, err
+		}
+
+		name, ok := argument.(string)
+		if !ok {
+			return nil, fmt.Errorf("module name must be a string")
+		}
+
+		module, ok := ev.program.modules[name]
+		if !ok {
+			return nil, fmt.Errorf("module %q is not registered", name)
+		}
+
+		return []any{module}, nil
 	}
 
 	callee, err := ev.value(scope, node.Callee)

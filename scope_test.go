@@ -157,8 +157,12 @@ func TestScopeNames(t *testing.T) {
 			source: `main = func() { return; result = missing; };`,
 		},
 		{
-			name:   "exit builtin",
-			source: `exit();`,
+			name:   "exit is a regular identifier",
+			source: `exit = func() { return; }; exit();`,
+		},
+		{
+			name:   "configuration branch returns",
+			source: `if true { return null; } else { value = 1; } result = value;`,
 		},
 	}
 

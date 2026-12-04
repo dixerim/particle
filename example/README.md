@@ -48,4 +48,7 @@ curl http://127.0.0.1:8080/messages/1
 }
 ```
 
-Unknown ids return `404`, and invalid JSON returns `400`.
+Unknown ids return `404`, and invalid JSON returns `400`. The callbacks use
+`return;` after writing those responses. A callback can use `return err;` to
+pass an unhandled error to the Go HTTP adapter, which logs it and responds with
+`500` if no response has been written.

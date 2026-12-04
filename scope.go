@@ -61,7 +61,7 @@ func (a *nameAnalysis) owned(name string) bool {
 }
 
 func (a *nameAnalysis) special(name string) bool {
-	if name == "module" || name == "exit" {
+	if name == "module" {
 		return true
 	}
 
@@ -112,6 +112,8 @@ func (a *nameAnalysis) assignName(name string) {
 
 func (a *nameAnalysis) stmt(s *stmt) error {
 	switch {
+	case s.Return != nil && s.Return.Value != nil:
+		return a.expr(s.Return.Value)
 	case s.If != nil:
 		return a.ifStmt(s.If)
 	case s.For != nil:
@@ -126,7 +128,7 @@ func (a *nameAnalysis) stmt(s *stmt) error {
 }
 
 func (a *nameAnalysis) stmtTerminates(s *stmt) bool {
-	if s.Return || s.Break || s.Continue {
+	if s.Return != nil || s.Break || s.Continue {
 		return true
 	}
 
@@ -330,7 +332,7 @@ func (a *nameAnalysis) expr(e expr) error {
 				return nil
 			}
 
-			if alias.Name == "module" || alias.Name == "exit" {
+			if alias.Name == "module" {
 				return nil
 			}
 		}

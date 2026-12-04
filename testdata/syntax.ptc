@@ -93,7 +93,7 @@ setup = func() {
 };
 
 for value in emptyArray {
-    exit();
+    return null;
 }
 
 for value in emptyArray {
@@ -102,4 +102,4 @@ for value in emptyArray {
     };
 }
 
-exit();
+return;

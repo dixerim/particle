@@ -52,6 +52,8 @@ func (r *resolver) validateNode(name string, info *fileInfo, node any) error {
 	switch n := node.(type) {
 	case *stmt:
 		switch {
+		case n.Return != nil && n.Return.Value != nil:
+			return r.validateNode(name, info, n.Return.Value)
 		case n.If != nil:
 			return r.validateNode(name, info, n.If)
 		case n.For != nil:

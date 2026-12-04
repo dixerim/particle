@@ -20,11 +20,15 @@ type importStmt struct {
 type stmt struct {
 	If       *ifStmt
 	For      *forStmt
-	Return   bool
+	Return   *returnStmt
 	Break    bool
 	Continue bool
 	Assign   *assignStmt
 	Expr     expr
+}
+
+type returnStmt struct {
+	Value expr
 }
 
 type ifStmt struct {
@@ -322,11 +326,22 @@ func (p *parser) parseStmt() (*stmt, error) {
 		return &stmt{For: &forStmt{First: first.Value, Second: second, Iter: iter, Body: body}}, nil
 	case "return":
 		p.lex.Next()
-		if err := p.expect(";"); err != nil {
+
+		var value expr
+		var err error
+
+		if p.lex.Peek().Value != ";" {
+			value, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		if err = p.expect(";"); err != nil {
 			return nil, err
 		}
 
-		return &stmt{Return: true}, nil
+		return &stmt{Return: &returnStmt{Value: value}}, nil
 	case "break":
 		p.lex.Next()
 		if err := p.expect(";"); err != nil {

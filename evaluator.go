@@ -7,8 +7,8 @@ import (
 	"slices"
 )
 
+// Control-flow sentinels are compared directly so wrapped errors propagate.
 var (
-	errExit     = errors.New("exit")
 	errReturn   = errors.New("return")
 	errBreak    = errors.New("break")
 	errContinue = errors.New("continue")
@@ -81,7 +81,6 @@ type evaluator struct {
 	active   map[string]bool
 	done     map[string]bool
 	closures []*Closure
-	callback bool
 }
 
 func newEvaluator(program *Program) *evaluator {
@@ -120,6 +119,10 @@ func (ev *evaluator) file(name string) error {
 		importedName := path.Join(path.Dir(name), imp.Path)
 
 		if err := ev.file(importedName); err != nil {
+			if err == errReturn {
+				return err
+			}
+
 			return fmt.Errorf("%s: import %q: %w", name, imp.Path, err)
 		}
 
@@ -127,6 +130,10 @@ func (ev *evaluator) file(name string) error {
 	}
 
 	if err := ev.block(scope, source.Body); err != nil {
+		if err == errReturn {
+			return err
+		}
+
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
@@ -148,12 +155,24 @@ func (ev *evaluator) block(scope *fileScope, body []*stmt) error {
 
 func (ev *evaluator) stmt(scope *fileScope, node *stmt) error {
 	switch {
-	case node.Return:
-		if !ev.callback {
-			return fmt.Errorf("return outside callback")
+	case node.Return != nil:
+		if node.Return.Value == nil {
+			return errReturn
 		}
 
-		return errReturn
+		value, err := ev.value(scope, node.Return.Value)
+		if err != nil {
+			return err
+		}
+
+		switch failure := value.(type) {
+		case nil:
+			return errReturn
+		case error:
+			return fmt.Errorf("return: %w", failure)
+		default:
+			return fmt.Errorf("return expects an error or null, got %T", value)
+		}
 	case node.Break:
 		return errBreak
 	case node.Continue:
@@ -255,9 +274,9 @@ func (ev *evaluator) loopIteration(scope *fileScope, body []*stmt, bindings map[
 	scope.pop()
 
 	switch {
-	case errors.Is(err, errContinue):
+	case err == errContinue:
 		return false, nil
-	case errors.Is(err, errBreak):
+	case err == errBreak:
 		return true, nil
 	case err != nil:
 		return false, err
@@ -329,18 +348,16 @@ func (ev *evaluator) freeze() {
 }
 
 // Configure executes the entry file and its imports in dependency order.
-// It returns nil when configuration completes or exit() is called.
+// It returns nil on normal completion or an early return without an error.
 func (p *Program) Configure() error {
 	ev := newEvaluator(p)
 	err := ev.file(p.entry)
 
-	if err == nil || errors.Is(err, errExit) {
-		ev.freeze()
+	if err != nil && err != errReturn {
+		return err
 	}
 
-	if errors.Is(err, errExit) {
-		return nil
-	}
+	ev.freeze()
 
-	return err
+	return nil
 }

@@ -18,10 +18,7 @@
 - [x] Negative tests for module calls and unsupported syntax
 
 - [x] Control-flow validation:
-    - [x] `exit()` only outside `func`
-    - [x] `exit()` takes no arguments and must be called directly
-    - [x] `exit` cannot be shadowed
-    - [x] `return` only inside `func`
+    - [x] Optional return expression in configuration and callbacks
     - [x] `break` only inside `for`
     - [x] `continue` only inside `for`
 - [x] Visibility and import namespaces:
@@ -73,8 +70,8 @@
 - [x] `for key, value in`
 - [x] `break` / `continue`
 - [x] Module method calls
-- [x] `exit()`
-- [x] Configuration-phase errors
+- [x] Early return across configuration imports
+- [x] Configuration and callback return errors propagate to the host
 
 ## Callbacks and freeze
 

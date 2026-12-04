@@ -3,6 +3,7 @@ package particle
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -470,7 +471,7 @@ partial, failure = test.Fail();
 	}
 }
 
-func TestConfigureExit(t *testing.T) {
+func TestConfigureReturn(t *testing.T) {
 	host := newEvaluatorHost()
 
 	fSys := fstest.MapFS{
@@ -479,7 +480,7 @@ import "./lib.ptc" as lib;
 
 test = module("test");
 test.Record("main");
-exit();
+return;
 test.Record("after");
 `)},
 		"lib.ptc": &fstest.MapFile{Data: []byte(`
@@ -498,11 +499,11 @@ test.Record("lib");
 	}
 
 	if !reflect.DeepEqual(host.recorded, []any{"lib", "main"}) {
-		t.Fatalf("unexpected calls after exit: %#v", host.recorded)
+		t.Fatalf("unexpected calls after return: %#v", host.recorded)
 	}
 }
 
-func TestConfigureExitInImport(t *testing.T) {
+func TestConfigureReturnInImport(t *testing.T) {
 	host := newEvaluatorHost()
 
 	fSys := fstest.MapFS{
@@ -515,7 +516,7 @@ test.Record("main");
 		"lib.ptc": &fstest.MapFile{Data: []byte(`
 test = module("test");
 test.Record("lib");
-exit();
+return null;
 test.Record("after");
 `)},
 	}
@@ -530,7 +531,75 @@ test.Record("after");
 	}
 
 	if !reflect.DeepEqual(host.recorded, []any{"lib"}) {
-		t.Fatalf("unexpected calls after exit: %#v", host.recorded)
+		t.Fatalf("unexpected calls after return: %#v", host.recorded)
+	}
+}
+
+func TestConfigureReturnError(t *testing.T) {
+	tests := []struct {
+		name     string
+		entry    string
+		imported string
+	}{
+		{
+			name:  "entry",
+			entry: `return failure;`,
+		},
+		{
+			name:  "nested",
+			entry: `for value in [failure] { if value { return value; } }`,
+		},
+		{
+			name:     "import",
+			entry:    `import "./lib.ptc" as lib;`,
+			imported: `return failure;`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			host := newEvaluatorHost()
+			// A user error wrapping a control-flow sentinel still aborts evaluation.
+			failure := &fs.PathError{Op: "connect", Path: "database", Err: errBreak}
+			host.failure = failure
+
+			setup := `
+test = module("test");
+partial, failure = test.Fail();
+values = [1];
+test.Register(func() { test.Record(values); });
+`
+			after := `test.Record("after");`
+			entry := setup + test.entry + after
+			if test.imported != "" {
+				entry = test.entry + setup + after
+			}
+
+			fSys := fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(entry)},
+				"lib.ptc":  &fstest.MapFile{Data: []byte(setup + test.imported + after)},
+			}
+
+			program, err := compileTestProgram(t, fSys, "main.ptc", host)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = program.Configure()
+			var pathErr *fs.PathError
+			if !errors.Is(err, errBreak) || !errors.As(err, &pathErr) || pathErr != failure {
+				t.Fatalf("expected wrapped host error, got %v", err)
+			}
+
+			if len(host.recorded) != 0 || len(host.callbacks) != 1 {
+				t.Fatalf("unexpected effects after configuration returned: %v, %d callbacks", host.recorded, len(host.callbacks))
+			}
+
+			closure := closureAt(t, host, 0)
+			if closure.captured["values"].(*Array).Frozen() {
+				t.Fatal("failed configuration froze captured values")
+			}
+		})
 	}
 }
 
@@ -569,6 +638,21 @@ func TestConfigureErrors(t *testing.T) {
 			name:   "multiple values in condition",
 			source: `test = module("test"); if test.Pair() {}`,
 			want:   "expected one value, got 2",
+		},
+		{
+			name:   "invalid return type",
+			source: `return 1;`,
+			want:   "return expects an error or null, got int64",
+		},
+		{
+			name:   "multiple return values",
+			source: `test = module("test"); return test.Pair();`,
+			want:   "expected one value, got 2",
+		},
+		{
+			name:   "zero return values",
+			source: `test = module("test"); return test.Record();`,
+			want:   "expected one value, got 0",
 		},
 		{
 			name:   "missing object member",
@@ -873,6 +957,69 @@ test.Register(func() {
 	}
 }
 
+func TestClosureReturnError(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+test = module("test");
+partial, failure = test.Fail();
+test.Register(func(fail) {
+    if fail {
+        return failure;
+    }
+
+    test.Record("success");
+    return null;
+});
+`, host)
+
+	closure := closureAt(t, host, 0)
+	_, err := closure.Call(true)
+	if !errors.Is(err, host.failure) {
+		t.Fatalf("expected wrapped callback error, got %v", err)
+	}
+
+	if _, err = closure.Call(false); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{"success"}) {
+		t.Fatalf("unexpected effects from callback calls: %#v", host.recorded)
+	}
+}
+
+func TestConfigurePropagatesCallbackReturnError(t *testing.T) {
+	host := newEvaluatorHost()
+
+	fSys := fstest.MapFS{
+		"main.ptc": &fstest.MapFile{Data: []byte(`
+import "./lib.ptc" as lib;
+
+callback = func() { return lib.Failure; };
+callback();
+module("test").Record("after");
+`)},
+		"lib.ptc": &fstest.MapFile{Data: []byte(`
+test = module("test");
+partial, Failure = test.Fail();
+`)},
+	}
+
+	program, err := compileTestProgram(t, fSys, "main.ptc", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = program.Configure()
+	if !errors.Is(err, host.failure) {
+		t.Fatalf("expected wrapped callback error, got %v", err)
+	}
+
+	if len(host.recorded) != 0 {
+		t.Fatalf("unexpected effects after callback returned: %#v", host.recorded)
+	}
+}
+
 func TestClosureFreezesCapturedCollections(t *testing.T) {
 	host := newEvaluatorHost()
 
@@ -974,20 +1121,20 @@ Values = [1];
 	}
 }
 
-func TestClosureFreezeAfterExit(t *testing.T) {
+func TestClosureFreezeAfterReturn(t *testing.T) {
 	host := newEvaluatorHost()
 
 	configureSource(t, `
 test = module("test");
 values = [1];
 test.Register(func() { test.Record(values[0]); });
-exit();
+return;
 `, host)
 
 	closure := closureAt(t, host, 0)
 	values := closure.captured["values"].(*Array)
 	if !values.Frozen() {
-		t.Fatal("expected captured collection to be frozen after exit")
+		t.Fatal("expected captured collection to be frozen after return")
 	}
 
 	if _, err := closure.Call(); err != nil {

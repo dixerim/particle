@@ -1,0 +1,93 @@
+import "./inc.ptc" as inc;
+
+// Values.
+nullValue = null;
+boolValue = true;
+numberValue = 42;
+stringValue = "escaped\n\"text\"";
+rawValue = `raw
+text`;
+arrayValue = [1, 2, 3,];
+emptyArray = [];
+mapValue = {"a": 1, "b": 2,};
+emptyMap = {};
+
+// Native modules.
+test = module("test");
+test2 = module("test",);
+inc.Func();
+inc.Func(1, 2,);
+
+nested = {"a": [1, {"b": 2,},],};
+noop = func() {};
+
+// Assignment targets.
+simple = 1;
+multiple, assignment = inc.Value;
+indexed[0] = 1;
+object.Field = 2;
+object.Field[0].Name = 3;
+
+// Operators and grouping.
+simple = (1);
+simple = 1 == 1;
+simple = 1 != 2;
+simple = true && false || !nullValue;
+simple = "a" + "b";
+
+// Control flow.
+if nullValue {
+    simple = 1;
+} else if !boolValue {
+    simple = 2;
+} else {
+    simple = 3;
+}
+
+for value in arrayValue {
+    if value == 1 && boolValue || !nullValue {
+        continue;
+    }
+
+    if value != 2 {
+        break;
+    }
+}
+
+for key, value in mapValue {
+    simple = key;
+}
+
+if boolValue {
+} else {
+}
+
+for value in emptyArray {
+}
+
+// Callbacks.
+callback = func(a, b) {
+    if a {
+        return;
+    }
+
+    for value in b {
+        break;
+    }
+};
+
+emptyCallback = func() {
+    return;
+};
+
+outer = func() {
+    inner = func() {
+        return;
+    };
+};
+
+setup = func() {
+    module("test");
+};
+
+exit();

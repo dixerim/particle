@@ -5,11 +5,11 @@ postgres = module("postgres");
 DeliveryDB, err = postgres.Connect("postgresql://postgres:mysecretpassword@localhost:5432/delivery");
 if err {
     log.Error(err);
-    exit();
+    return err;
 }
 
 err = DeliveryDB.Ping();
 if err {
     log.Error(err);
-    exit();
+    return err;
 }

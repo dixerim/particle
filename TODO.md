@@ -18,10 +18,7 @@
 - [x] Negative tests for module calls and unsupported syntax
 
 - [x] Control-flow validation:
-    - [x] `exit()` only outside `func`
-    - [x] `exit()` takes no arguments and must be called directly
-    - [x] `exit` cannot be shadowed
-    - [x] `return` only inside `func`
+    - [x] `return` in configuration and callbacks
     - [x] `break` only inside `for`
     - [x] `continue` only inside `for`
 - [x] Visibility and import namespaces:
@@ -73,7 +70,7 @@
 - [x] `for key, value in`
 - [x] `break` / `continue`
 - [x] Module method calls
-- [x] `exit()`
+- [x] `return`
 - [x] Configuration-phase errors
 
 ## Callbacks and freeze
@@ -95,3 +92,13 @@
 - [x] Concurrent callback stress test
 - [x] End-to-end test: config + test host module
 - [x] Run `testdata/e2e/main.ptc` against test host modules
+
+## Return semantics and error propagation (replaces `exit()`)
+
+- [x] parser/AST: `return [expr];`, `stmt.Return *returnStmt`
+- [x] validation/scope/resolver: allow top-level return, check operand, keep break/continue loop-only
+- [x] runtime: `returnSignal`; null succeeds, error propagates, invalid/multi-value fails
+- [x] imports/callbacks: imported return aborts config; callback return is per invocation
+- [x] freeze only after successful config
+- [x] remove `exit()` and all special handling/docs/tests
+- [x] tests: config, callback, import, `errors.Is`/`errors.AsType`, freeze/no-freeze

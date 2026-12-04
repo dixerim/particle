@@ -20,11 +20,15 @@ type importStmt struct {
 type stmt struct {
 	If       *ifStmt
 	For      *forStmt
-	Return   bool
+	Return   *returnStmt
 	Break    bool
 	Continue bool
 	Assign   *assignStmt
 	Expr     expr
+}
+
+type returnStmt struct {
+	Value expr
 }
 
 type ifStmt struct {
@@ -212,7 +216,7 @@ func (p *parser) parseImport() (*importStmt, error) {
 		return nil, fmt.Errorf("%s: %w", pathToken.Pos, err)
 	}
 
-	if err := p.expect("as"); err != nil {
+	if err = p.expect("as"); err != nil {
 		return nil, err
 	}
 
@@ -221,7 +225,7 @@ func (p *parser) parseImport() (*importStmt, error) {
 		return nil, fmt.Errorf("%s: expected identifier", aliasToken.Pos)
 	}
 
-	if err := p.expect(";"); err != nil {
+	if err = p.expect(";"); err != nil {
 		return nil, err
 	}
 
@@ -322,11 +326,23 @@ func (p *parser) parseStmt() (*stmt, error) {
 		return &stmt{For: &forStmt{First: first.Value, Second: second, Iter: iter, Body: body}}, nil
 	case "return":
 		p.lex.Next()
+
+		var value expr
+
+		if p.lex.Peek().Value != ";" {
+			parsed, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+
+			value = parsed
+		}
+
 		if err := p.expect(";"); err != nil {
 			return nil, err
 		}
 
-		return &stmt{Return: true}, nil
+		return &stmt{Return: &returnStmt{Value: value}}, nil
 	case "break":
 		p.lex.Next()
 		if err := p.expect(";"); err != nil {

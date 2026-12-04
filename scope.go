@@ -61,7 +61,7 @@ func (a *nameAnalysis) owned(name string) bool {
 }
 
 func (a *nameAnalysis) special(name string) bool {
-	if name == "module" || name == "exit" {
+	if name == "module" {
 		return true
 	}
 
@@ -112,6 +112,12 @@ func (a *nameAnalysis) assignName(name string) {
 
 func (a *nameAnalysis) stmt(s *stmt) error {
 	switch {
+	case s.Return != nil:
+		if s.Return.Value != nil {
+			return a.expr(s.Return.Value)
+		}
+
+		return nil
 	case s.If != nil:
 		return a.ifStmt(s.If)
 	case s.For != nil:
@@ -126,7 +132,7 @@ func (a *nameAnalysis) stmt(s *stmt) error {
 }
 
 func (a *nameAnalysis) stmtTerminates(s *stmt) bool {
-	if s.Return || s.Break || s.Continue {
+	if s.Return != nil || s.Break || s.Continue {
 		return true
 	}
 
@@ -150,13 +156,7 @@ func (a *nameAnalysis) elseBranchTerminates(n *elseBranch) bool {
 }
 
 func (a *nameAnalysis) blockTerminates(body []*stmt) bool {
-	for _, s := range body {
-		if a.stmtTerminates(s) {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(body, a.stmtTerminates)
 }
 
 func (a *nameAnalysis) block(body []*stmt) error {
@@ -330,7 +330,7 @@ func (a *nameAnalysis) expr(e expr) error {
 				return nil
 			}
 
-			if alias.Name == "module" || alias.Name == "exit" {
+			if alias.Name == "module" {
 				return nil
 			}
 		}
@@ -425,10 +425,8 @@ func (r *resolver) analyzeNames() error {
 			assigned: make(map[string]bool),
 		}
 
-		for _, s := range r.sources[name].Body {
-			if err := analysis.stmt(s); err != nil {
-				return err
-			}
+		if err := analysis.block(r.sources[name].Body); err != nil {
+			return err
 		}
 	}
 

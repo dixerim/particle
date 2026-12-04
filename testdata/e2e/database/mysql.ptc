@@ -5,11 +5,11 @@ mysql = module("mysql");
 LegacyDB, err = mysql.Connect("mysql://username:password@host:port/legacy");
 if err {
     log.Error(err);
-    exit();
+    return err;
 }
 
 err = LegacyDB.Ping();
 if err {
     log.Error(err);
-    exit();
+    return err;
 }

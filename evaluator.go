@@ -8,11 +8,18 @@ import (
 )
 
 var (
-	errExit     = errors.New("exit")
-	errReturn   = errors.New("return")
 	errBreak    = errors.New("break")
 	errContinue = errors.New("continue")
 )
+
+type returnSignal struct {
+	file  string
+	value any
+}
+
+func (s returnSignal) Error() string {
+	return "return"
+}
 
 type fileScope struct {
 	name            string
@@ -81,7 +88,6 @@ type evaluator struct {
 	active   map[string]bool
 	done     map[string]bool
 	closures []*Closure
-	callback bool
 }
 
 func newEvaluator(program *Program) *evaluator {
@@ -148,12 +154,24 @@ func (ev *evaluator) block(scope *fileScope, body []*stmt) error {
 
 func (ev *evaluator) stmt(scope *fileScope, node *stmt) error {
 	switch {
-	case node.Return:
-		if !ev.callback {
-			return fmt.Errorf("return outside callback")
+	case node.Return != nil:
+		if node.Return.Value == nil {
+			return returnSignal{file: scope.name}
 		}
 
-		return errReturn
+		value, err := ev.value(scope, node.Return.Value)
+		if err != nil {
+			return err
+		}
+
+		switch v := value.(type) {
+		case nil:
+			return returnSignal{file: scope.name}
+		case error:
+			return returnSignal{file: scope.name, value: v}
+		default:
+			return fmt.Errorf("return expects an error or null, got %T", value)
+		}
 	case node.Break:
 		return errBreak
 	case node.Continue:
@@ -329,18 +347,31 @@ func (ev *evaluator) freeze() {
 }
 
 // Configure executes the entry file and its imports in dependency order.
-// It returns nil when configuration completes or exit() is called.
+// It returns nil when configuration completes or when it returns successfully.
 func (p *Program) Configure() error {
 	ev := newEvaluator(p)
 	err := ev.file(p.entry)
 
-	if err == nil || errors.Is(err, errExit) {
-		ev.freeze()
+	if signal, ok := errors.AsType[returnSignal](err); ok {
+		if signal.value == nil {
+			ev.freeze()
+
+			return nil
+		}
+
+		failure, ok := signal.value.(error)
+		if !ok {
+			return fmt.Errorf("%s: return expects an error or null, got %T", signal.file, signal.value)
+		}
+
+		return fmt.Errorf("%s: %w", signal.file, failure)
 	}
 
-	if errors.Is(err, errExit) {
-		return nil
+	if err != nil {
+		return err
 	}
 
-	return err
+	ev.freeze()
+
+	return nil
 }

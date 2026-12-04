@@ -44,18 +44,25 @@ func (c *Closure) Call(args ...any) ([]any, error) {
 	}
 
 	ev := newEvaluator(c.program)
-	ev.callback = true
 
 	err := ev.block(scope, c.node.Body)
 
-	switch {
-	case errors.Is(err, errReturn):
-		return nil, nil
-	case errors.Is(err, errExit):
-		return nil, fmt.Errorf("exit is not available in callbacks")
-	case err != nil:
-		return nil, fmt.Errorf("%s: %w", c.file, err)
-	default:
-		return nil, nil
+	if signal, ok := errors.AsType[returnSignal](err); ok {
+		if signal.value == nil {
+			return nil, nil
+		}
+
+		failure, ok := signal.value.(error)
+		if !ok {
+			return nil, fmt.Errorf("%s: return expects an error or null, got %T", signal.file, signal.value)
+		}
+
+		return nil, fmt.Errorf("%s: %w", signal.file, failure)
 	}
+
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", c.file, err)
+	}
+
+	return nil, nil
 }

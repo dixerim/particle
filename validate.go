@@ -11,7 +11,6 @@ type validator struct {
 }
 
 type validationContext struct {
-	inFunc bool
 	inLoop bool
 }
 
@@ -23,9 +22,9 @@ func (v *validator) validateNode(name string, node any, ctx validationContext) e
 	switch n := node.(type) {
 	case *stmt:
 		switch {
-		case n.Return:
-			if !ctx.inFunc {
-				return fmt.Errorf("%s: return outside callback", name)
+		case n.Return != nil:
+			if n.Return.Value != nil {
+				return v.validateNode(name, n.Return.Value, ctx)
 			}
 
 			return nil
@@ -79,10 +78,6 @@ func (v *validator) validateNode(name string, node any, ctx validationContext) e
 			return fmt.Errorf("%s: cannot shadow module", name)
 		}
 
-		if n.First == "exit" || n.Second == "exit" {
-			return fmt.Errorf("%s: cannot shadow exit", name)
-		}
-
 		if err := v.validateNode(name, n.Iter, ctx); err != nil {
 			return err
 		}
@@ -108,10 +103,6 @@ func (v *validator) validateNode(name string, node any, ctx validationContext) e
 			return fmt.Errorf("%s: cannot shadow module", name)
 		}
 
-		if n.Root == "exit" {
-			return fmt.Errorf("%s: cannot shadow exit", name)
-		}
-
 		for _, op := range n.Ops {
 			if err := v.validateNode(name, op, ctx); err != nil {
 				return err
@@ -126,10 +117,6 @@ func (v *validator) validateNode(name string, node any, ctx validationContext) e
 	case *identExpr:
 		if n.Name == "module" {
 			return fmt.Errorf("%s: module must be called directly", name)
-		}
-
-		if n.Name == "exit" {
-			return fmt.Errorf("%s: exit must be called directly", name)
 		}
 	case *unaryExpr:
 		return v.validateNode(name, n.Value, ctx)
@@ -157,18 +144,6 @@ func (v *validator) validateNode(name string, node any, ctx validationContext) e
 			return nil
 		}
 
-		if callee, ok := n.Callee.(*identExpr); ok && callee.Name == "exit" {
-			if len(n.Args) != 0 {
-				return fmt.Errorf("%s: exit takes no arguments", name)
-			}
-
-			if ctx.inFunc {
-				return fmt.Errorf("%s: exit is not available in callbacks", name)
-			}
-
-			return nil
-		}
-
 		if err := v.validateNode(name, n.Callee, ctx); err != nil {
 			return err
 		}
@@ -191,11 +166,7 @@ func (v *validator) validateNode(name string, node any, ctx validationContext) e
 			return fmt.Errorf("%s: cannot shadow module", name)
 		}
 
-		if slices.Contains(n.Params, "exit") {
-			return fmt.Errorf("%s: cannot shadow exit", name)
-		}
-
-		body := validationContext{inFunc: true}
+		body := validationContext{}
 
 		for _, s := range n.Body {
 			if err := v.validateNode(name, s, body); err != nil {
@@ -229,10 +200,6 @@ func (v *validator) validateFile(name string, f *file) error {
 	for _, imp := range f.Imports {
 		if imp.Alias == "module" {
 			return fmt.Errorf("%s: cannot shadow module", name)
-		}
-
-		if imp.Alias == "exit" {
-			return fmt.Errorf("%s: cannot shadow exit", name)
 		}
 	}
 

@@ -63,10 +63,9 @@ Whitespace separates tokens and is otherwise insignificant.
 
 Identifiers are case-sensitive and match `[A-Za-z_][A-Za-z0-9_]*`. Keywords are
 `import`, `as`, `if`, `else`, `for`, `in`, `return`, `break`, `continue`,
-`func`, `true`, `false`, and `null`. `module` and `exit` are built-in functions,
-not keywords. `module` is restricted: it must be called directly with a string
-literal and cannot be shadowed. `exit` is reserved: it takes no arguments, must
-be called directly, and cannot be shadowed.
+`func`, `true`, `false`, and `null`. The built-in function `module` is not a
+keyword; it must be called directly with a string literal and cannot be
+shadowed.
 
 ## Statements
 
@@ -82,7 +81,7 @@ Block statements (`if`, `for`) do not take a semicolon after the closing brace:
 ```ptc
 if err {
     log.Error(err);
-    exit();
+    return err;
 }
 ```
 
@@ -190,7 +189,7 @@ These rules apply consistently to conditional statements and logical operators (
 ```ptc
 if err {
     log.Error(err);
-    return;
+    return err;
 }
 
 if !rows {
@@ -284,7 +283,7 @@ error. A callback-local name must be assigned before it is read.
 ```ptc
 if err {
     log.Error(err);
-    exit();
+    return err;
 } else if !rows {
     log.Info("No records found");
 } else {
@@ -341,26 +340,24 @@ Labels are not defined: `break` and `continue` always affect the nearest loop.
 
 ### return
 
-`return;` exits the current callback early. At top level it is a compile-time
-error.
+`return;` and `return null;` end the current configuration or callback
+successfully. `return expression;` evaluates exactly one value, which must be
+`null` or an `error`. A non-null error is returned to the Go host through
+`Program.Configure()` or `Callable.Call()`; the original error remains available
+through `errors.Is` and `errors.AsType`.
 
-### exit
-
-`exit();` aborts configuration. It takes no arguments, must be called directly,
-and cannot be shadowed. It exists only during the configuration phase: it is not
-available at runtime and is only valid outside `func` bodies. Inside a callback,
-use `return;` to stop that callback. The host decides how to report the aborted
-configuration.
+A return in an imported file ends the whole configuration phase, including its
+importers. A return in a callback ends only that invocation.
 
 ```ptc
 err = mysql.LegacyDB.Exec("...");
 if err {
     log.Error(err);
-    exit();              // configuration phase: ok
+    return err;
 }
 
 httpServer.On(http.POST, func(request, response) {
-    // exit();           // compile error: callbacks run at runtime
+    response.Json({"ok": true});
     return;
 });
 ```
@@ -554,13 +551,13 @@ value. If there is no other result, the error is the only return value:
 err = mysql.LegacyDB.Exec("DROP TABLE temp;");
 if err {
     log.Error(err);
-    exit();
+    return err;
 }
 
 rows, err = mysql.LegacyDB.Query("SELECT * FROM gateways");
 if err {
     log.Error(err);
-    exit();
+    return err;
 }
 ```
 
@@ -580,7 +577,8 @@ A Particle script has two phases.
 **Configuration phase.** The entry file and its imported source files are
 parsed; their top-level execution units run. This builds module state:
 connections, servers, clients, and registered callbacks. The phase ends when the
-entry file finishes or `exit()` is called.
+entry file finishes or a top-level `return` is executed. Captured collections are
+frozen after successful configuration, including a successful early return.
 
 Module methods called during configuration may initialize state, but they must
 not dispatch callbacks or serve external events until configuration ends.
@@ -690,7 +688,7 @@ statement    = importStmt
 importStmt   = "import" string "as" ident ";" ;
 ifStmt       = "if" expr block [ "else" ( ifStmt | block ) ] ;
 forStmt      = "for" ident [ "," ident ] "in" expr block ;
-returnStmt   = "return" ";" ;
+returnStmt   = "return" [ expr ] ";" ;
 breakStmt    = "break" ";" ;
 continueStmt = "continue" ";" ;
 

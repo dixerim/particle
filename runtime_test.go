@@ -161,7 +161,7 @@ log.Info("hello");
 `)},
 	}
 
-	compiler := NewCompiler(fSys, "main.ptc")
+	compiler := NewCompiler()
 	module := runtimeModule{
 		name: "log",
 		members: map[string]any{
@@ -175,7 +175,7 @@ log.Info("hello");
 		t.Fatal(err)
 	}
 
-	program, err := compiler.Compile()
+	program, err := compiler.Compile(fSys, "main.ptc")
 	if err != nil {
 		t.Fatal(err)
 	}

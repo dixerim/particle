@@ -131,7 +131,7 @@ func TestResolverVisibility(t *testing.T) {
 				"lib.ptc":  &fstest.MapFile{Data: []byte(test.lib)},
 			}
 
-			_, err := NewCompiler(fSys, "main.ptc").Compile()
+			_, err := NewCompiler().Compile(fSys, "main.ptc")
 			if test.want == "" {
 				if err != nil {
 					t.Fatalf("expected success, got %v", err)

@@ -6,19 +6,19 @@ import (
 	"net/http"
 
 	"github.com/octetworks/particle"
-	"github.com/octetworks/particle/example/module"
+	"github.com/octetworks/particle/example/http/module"
 )
 
 //go:embed config/main.ptc
 var configFS embed.FS
 
 func main() {
+	compiler := particle.NewCompiler()
+
 	httpModule := module.NewHTTP()
 	cacheModule := module.NewCache()
 	jsonModule := module.NewJSON()
 	logModule := module.NewLog()
-
-	compiler := particle.NewCompiler(configFS, "config/main.ptc")
 
 	err := compiler.RegisterModules(
 		httpModule,
@@ -30,7 +30,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	program, err := compiler.Compile()
+	program, err := compiler.Compile(configFS, "config/main.ptc")
 	if err != nil {
 		log.Fatal(err)
 	}

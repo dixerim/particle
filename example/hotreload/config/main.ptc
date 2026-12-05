@@ -1,0 +1,21 @@
+// Particle configuration for a hot-reloadable HTTP server.
+//
+// Save this file while the server is running: the host recompiles the script
+// and swaps the routes without restarting the process.
+//
+// Try adding a second route below the existing one:
+//
+// server.Get("/bye", func(request, response) {
+//     response.Json({"message": "bye"});
+// });
+
+http = module("http");
+log  = module("log");
+
+server = http.Server({"address": "127.0.0.1:8080"});
+
+server.Get("/hello", func(request, response) {
+    response.Json({"message": "hello"});
+});
+
+log.Info("routes configured");

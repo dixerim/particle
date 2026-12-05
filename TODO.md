@@ -102,3 +102,16 @@
 - [x] freeze only after successful config
 - [x] remove `exit()` and all special handling/docs/tests
 - [x] tests: config, callback, import, `errors.Is`/`errors.AsType`, freeze/no-freeze
+
+## Compiler: `fs.FS` and entry point at `Compile` time (replaces `NewCompiler(fSys, entry)`)
+
+- [x] `NewCompiler()` takes no arguments
+- [x] `Compile(fSys, entry)` takes filesystem and entry point
+- [x] imports resolve against the `fs.FS` passed to `Compile`
+- [x] one `Compiler` can compile sequentially; concurrent `Compile` is not supported
+- [x] returned `Program` owns its file map
+- [x] update compiler tests
+- [x] add sequential-compile test with different `fs.FS`/entry
+- [x] update `example/http`
+- [x] update `example/hotreload`
+- [x] update README compiler snippets

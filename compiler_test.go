@@ -28,12 +28,12 @@ value = module("test");
 `)},
 	}
 
-	compiler := NewCompiler(fSys, "main.ptc")
+	compiler := NewCompiler()
 	if err := compiler.RegisterModule(testModule("test")); err != nil {
 		t.Fatal(err)
 	}
 
-	program, err := compiler.Compile()
+	program, err := compiler.Compile(fSys, "main.ptc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +43,45 @@ value = module("test");
 	}
 }
 
+func TestCompilerReusable(t *testing.T) {
+	firstFS := fstest.MapFS{
+		"main.ptc": &fstest.MapFile{Data: []byte(`first = 1;`)},
+	}
+	secondFS := fstest.MapFS{
+		"other.ptc": &fstest.MapFile{Data: []byte(`second = 2;`)},
+	}
+
+	compiler := NewCompiler()
+
+	firstProgram, err := compiler.Compile(firstFS, "main.ptc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secondProgram, err := compiler.Compile(secondFS, "other.ptc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(firstProgram.files) != 1 {
+		t.Fatalf("expected the first program to keep its own files, got %d", len(firstProgram.files))
+	}
+
+	if _, ok := firstProgram.files["other.ptc"]; ok {
+		t.Fatal("expected a later compile not to modify an earlier program")
+	}
+
+	if len(secondProgram.files) != 1 {
+		t.Fatalf("expected 1 file in the second program, got %d", len(secondProgram.files))
+	}
+}
+
 func TestCompilerUnknownModule(t *testing.T) {
 	fSys := fstest.MapFS{
 		"main.ptc": &fstest.MapFile{Data: []byte(`main = module("missing");`)},
 	}
 
-	_, err := NewCompiler(fSys, "main.ptc").Compile()
+	_, err := NewCompiler().Compile(fSys, "main.ptc")
 	if err == nil || !strings.Contains(err.Error(), "is not registered") {
 		t.Fatalf("expected unregistered module error, got %v", err)
 	}
@@ -62,12 +95,12 @@ main = module(name);
 `)},
 	}
 
-	compiler := NewCompiler(fSys, "main.ptc")
+	compiler := NewCompiler()
 	if err := compiler.RegisterModule(testModule("test")); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := compiler.Compile()
+	_, err := compiler.Compile(fSys, "main.ptc")
 	if err == nil || !strings.Contains(err.Error(), "string literal") {
 		t.Fatalf("expected string literal error, got %v", err)
 	}
@@ -112,7 +145,7 @@ func TestCompilerReservedNamesCannotBeShadowed(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := NewCompiler(test.files, "main.ptc").Compile()
+			_, err := NewCompiler().Compile(test.files, "main.ptc")
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected %q, got %v", test.want, err)
 			}
@@ -126,14 +159,14 @@ func TestCompilerImportCycle(t *testing.T) {
 		"a.ptc":    &fstest.MapFile{Data: []byte(`import "./main.ptc" as main;`)},
 	}
 
-	_, err := NewCompiler(fSys, "main.ptc").Compile()
+	_, err := NewCompiler().Compile(fSys, "main.ptc")
 	if err == nil || !strings.Contains(err.Error(), "import cycle") {
 		t.Fatalf("expected import cycle error, got %v", err)
 	}
 }
 
 func TestCompilerE2EFixture(t *testing.T) {
-	compiler := NewCompiler(os.DirFS("testdata/e2e"), "main.ptc")
+	compiler := NewCompiler()
 
 	for _, name := range []string{"log", "http", "smpp", "strings", "json", "mysql", "postgres"} {
 		if err := compiler.RegisterModule(testModule(name)); err != nil {
@@ -141,7 +174,7 @@ func TestCompilerE2EFixture(t *testing.T) {
 		}
 	}
 
-	program, err := compiler.Compile()
+	program, err := compiler.Compile(os.DirFS("testdata/e2e"), "main.ptc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,18 +192,18 @@ second = module("second");
 `)},
 	}
 
-	compiler := NewCompiler(fSys, "main.ptc")
+	compiler := NewCompiler()
 	if err := compiler.RegisterModules(testModule("first"), testModule("second")); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := compiler.Compile(); err != nil {
+	if _, err := compiler.Compile(fSys, "main.ptc"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCompilerRegisterModuleDuplicate(t *testing.T) {
-	compiler := NewCompiler(fstest.MapFS{}, "main.ptc")
+	compiler := NewCompiler()
 
 	if err := compiler.RegisterModule(testModule("test")); err != nil {
 		t.Fatal(err)
@@ -180,7 +213,7 @@ func TestCompilerRegisterModuleDuplicate(t *testing.T) {
 		t.Fatal("expected duplicate module error")
 	}
 
-	compiler = NewCompiler(fstest.MapFS{}, "main.ptc")
+	compiler = NewCompiler()
 
 	if err := compiler.RegisterModules(testModule("test"), testModule("test")); err == nil {
 		t.Fatal("expected duplicate module error from batch registration")
@@ -192,7 +225,7 @@ func TestCompilerStringLiterals(t *testing.T) {
 		"main.ptc": &fstest.MapFile{Data: []byte("text = \"line\\nnext\";\nraw = `line\nnext`;\n")},
 	}
 
-	if _, err := NewCompiler(fSys, "main.ptc").Compile(); err != nil {
+	if _, err := NewCompiler().Compile(fSys, "main.ptc"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -218,7 +251,7 @@ for key, value in {"a": 1} {
 `)},
 	}
 
-	if _, err := NewCompiler(fSys, "main.ptc").Compile(); err != nil {
+	if _, err := NewCompiler().Compile(fSys, "main.ptc"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -228,20 +261,20 @@ func TestCompilerModuleArgumentMustBeLiteral(t *testing.T) {
 		"main.ptc": &fstest.MapFile{Data: []byte(`main = module("te" + "st");`)},
 	}
 
-	_, err := NewCompiler(fSys, "main.ptc").Compile()
+	_, err := NewCompiler().Compile(fSys, "main.ptc")
 	if err == nil || !strings.Contains(err.Error(), "string literal") {
 		t.Fatalf("expected string literal error, got %v", err)
 	}
 }
 
 func TestCompilerSyntaxCoverage(t *testing.T) {
-	compiler := NewCompiler(os.DirFS("testdata"), "syntax.ptc")
+	compiler := NewCompiler()
 
 	if err := compiler.RegisterModule(testModule("test")); err != nil {
 		t.Fatal(err)
 	}
 
-	program, err := compiler.Compile()
+	program, err := compiler.Compile(os.DirFS("testdata"), "syntax.ptc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,12 +302,12 @@ func TestCompilerInvalidModuleCalls(t *testing.T) {
 				"main.ptc": &fstest.MapFile{Data: []byte(test.source)},
 			}
 
-			compiler := NewCompiler(fSys, "main.ptc")
+			compiler := NewCompiler()
 			if err := compiler.RegisterModule(testModule("test")); err != nil {
 				t.Fatal(err)
 			}
 
-			if _, err := compiler.Compile(); err == nil {
+			if _, err := compiler.Compile(fSys, "main.ptc"); err == nil {
 				t.Fatal("expected compile error")
 			}
 		})
@@ -296,7 +329,7 @@ func TestCompilerRejectsUnsupportedSyntax(t *testing.T) {
 			"main.ptc": &fstest.MapFile{Data: []byte(source)},
 		}
 
-		if _, err := NewCompiler(fSys, "main.ptc").Compile(); err == nil {
+		if _, err := NewCompiler().Compile(fSys, "main.ptc"); err == nil {
 			t.Fatalf("expected error for %q", source)
 		}
 	}
@@ -325,7 +358,7 @@ func TestCompilerControlFlowErrors(t *testing.T) {
 				"main.ptc": &fstest.MapFile{Data: []byte(test.source)},
 			}
 
-			_, err := NewCompiler(fSys, "main.ptc").Compile()
+			_, err := NewCompiler().Compile(fSys, "main.ptc")
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected %q, got %v", test.want, err)
 			}

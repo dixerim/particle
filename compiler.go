@@ -10,10 +10,9 @@ import (
 	"github.com/alecthomas/participle/v2/lexer"
 )
 
-// Compiler parses a Particle script and resolves its source imports.
+// Compiler registers native modules and compiles Particle scripts. A compiler
+// may be reused for sequential compilations, but not concurrently.
 type Compiler struct {
-	fSys    fs.FS
-	entry   string
 	modules map[string]Module
 	files   map[string]*file
 	active  map[string]bool
@@ -27,18 +26,14 @@ type Program struct {
 	modules map[string]Module
 }
 
-// NewCompiler creates a compiler for entry inside fSys.
-func NewCompiler(fSys fs.FS, entry string) *Compiler {
+// NewCompiler creates a compiler with no registered modules.
+func NewCompiler() *Compiler {
 	return &Compiler{
-		fSys:    fSys,
-		entry:   path.Clean(entry),
 		modules: make(map[string]Module),
-		files:   make(map[string]*file),
-		active:  make(map[string]bool),
 	}
 }
 
-func (c *Compiler) compileFile(name string) error {
+func (c *Compiler) compileFile(fSys fs.FS, name string) error {
 	if _, ok := c.files[name]; ok {
 		return nil
 	}
@@ -47,7 +42,7 @@ func (c *Compiler) compileFile(name string) error {
 		return fmt.Errorf("%s: import cycle", name)
 	}
 
-	source, err := fs.ReadFile(c.fSys, name)
+	source, err := fs.ReadFile(fSys, name)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -83,7 +78,7 @@ func (c *Compiler) compileFile(name string) error {
 			return fmt.Errorf("%s: import %q escapes the filesystem root", name, imp.Path)
 		}
 
-		if err = c.compileFile(targetName); err != nil {
+		if err = c.compileFile(fSys, targetName); err != nil {
 			return fmt.Errorf("%s: import %q: %w", name, imp.Path, err)
 		}
 	}
@@ -118,24 +113,26 @@ func (c *Compiler) RegisterModules(modules ...Module) error {
 }
 
 // Compile parses the entry file, its imports, and validates the program.
-func (c *Compiler) Compile() (*Program, error) {
-	if c.entry == "." || !fs.ValidPath(c.entry) {
-		return nil, fmt.Errorf("invalid entry point %q", c.entry)
+func (c *Compiler) Compile(fSys fs.FS, entry string) (*Program, error) {
+	entry = path.Clean(entry)
+
+	if entry == "." || !fs.ValidPath(entry) {
+		return nil, fmt.Errorf("invalid entry point %q", entry)
 	}
 
-	if path.Ext(c.entry) != ".ptc" {
-		return nil, fmt.Errorf("entry point %q must end with .ptc", c.entry)
+	if path.Ext(entry) != ".ptc" {
+		return nil, fmt.Errorf("entry point %q must end with .ptc", entry)
 	}
 
 	c.files = make(map[string]*file)
 	c.active = make(map[string]bool)
 
-	if err := c.compileFile(c.entry); err != nil {
+	if err := c.compileFile(fSys, entry); err != nil {
 		return nil, err
 	}
 
 	program := &Program{
-		entry:   c.entry,
+		entry:   entry,
 		files:   c.files,
 		modules: maps.Clone(c.modules),
 	}

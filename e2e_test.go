@@ -600,12 +600,12 @@ func (h *e2eHost) modules() []Module {
 func TestE2EScript(t *testing.T) {
 	host := newE2EHost()
 
-	compiler := NewCompiler(os.DirFS("testdata/e2e"), "main.ptc")
+	compiler := NewCompiler()
 	if err := compiler.RegisterModules(host.modules()...); err != nil {
 		t.Fatal(err)
 	}
 
-	program, err := compiler.Compile()
+	program, err := compiler.Compile(os.DirFS("testdata/e2e"), "main.ptc")
 	if err != nil {
 		t.Fatal(err)
 	}

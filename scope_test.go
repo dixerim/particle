@@ -13,7 +13,7 @@ func compileSource(t *testing.T, source string) error {
 		"main.ptc": &fstest.MapFile{Data: []byte(source)},
 	}
 
-	_, err := NewCompiler(fSys, "main.ptc").Compile()
+	_, err := NewCompiler().Compile(fSys, "main.ptc")
 
 	return err
 }

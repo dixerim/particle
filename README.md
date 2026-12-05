@@ -24,8 +24,10 @@ lifetime, and scheduling are host concerns, not language concerns.
 > change.
 
 See [`testdata/e2e/main.ptc`](testdata/e2e/main.ptc) for the complete
-end-to-end configuration fixture. See [`example`](example) for a runnable HTTP
-message service configured by Particle.
+end-to-end configuration fixture. See [`example/http`](example/http) for a
+runnable HTTP message service configured by Particle, and
+[`example/hotreload`](example/hotreload) for a server that reconfigures its
+routes when the script changes.
 
 ## Contents
 

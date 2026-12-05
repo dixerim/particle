@@ -143,12 +143,12 @@ func (h *evaluatorHost) Lookup(name string) (any, bool) {
 func compileTestProgram(t *testing.T, fSys fstest.MapFS, entry string, modules ...Module) (*Program, error) {
 	t.Helper()
 
-	compiler := NewCompiler(fSys, entry)
+	compiler := NewCompiler()
 	if err := compiler.RegisterModules(modules...); err != nil {
 		t.Fatal(err)
 	}
 
-	return compiler.Compile()
+	return compiler.Compile(fSys, entry)
 }
 
 func evaluateSource(t *testing.T, source string, modules ...Module) (*evaluator, error) {

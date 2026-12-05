@@ -9,7 +9,7 @@ import (
 func compileFS(t *testing.T, fSys fstest.MapFS, entry string) error {
 	t.Helper()
 
-	_, err := NewCompiler(fSys, entry).Compile()
+	_, err := NewCompiler().Compile(fSys, entry)
 
 	return err
 }

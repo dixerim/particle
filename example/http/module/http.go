@@ -7,7 +7,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/octetworks/particle"
+	"github.com/dixerim/particle"
 )
 
 func NewHTTP() *HTTP {

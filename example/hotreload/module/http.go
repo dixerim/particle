@@ -10,7 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/octetworks/particle"
+	"github.com/dixerim/particle"
 )
 
 type httpRequest struct {

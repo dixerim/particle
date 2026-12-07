@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/octetworks/particle"
-	"github.com/octetworks/particle/example/http/module"
+	"github.com/dixerim/particle"
+	"github.com/dixerim/particle/example/http/module"
 )
 
 //go:embed config/main.ptc

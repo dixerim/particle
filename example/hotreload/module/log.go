@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/octetworks/particle"
+	"github.com/dixerim/particle"
 )
 
 func NewLog() *Log {

@@ -3,7 +3,7 @@ package module
 import (
 	"encoding/json"
 
-	"github.com/octetworks/particle"
+	"github.com/dixerim/particle"
 )
 
 func NewJSON() *JSON {

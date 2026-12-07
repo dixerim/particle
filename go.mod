@@ -1,4 +1,4 @@
-module github.com/octetworks/particle
+module github.com/dixerim/particle
 
 go 1.27
 

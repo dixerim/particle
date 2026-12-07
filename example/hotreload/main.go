@@ -4,9 +4,9 @@ import (
 	"log"
 	"os"
 
-	"github.com/octetworks/particle"
-	"github.com/octetworks/particle/example/hotreload/module"
-	"github.com/octetworks/particle/example/hotreload/watch"
+	"github.com/dixerim/particle"
+	"github.com/dixerim/particle/example/hotreload/module"
+	"github.com/dixerim/particle/example/hotreload/watch"
 )
 
 func main() {

@@ -3,6 +3,9 @@
 A runnable Particle example: the Go host provides `http`, `cache`, `json`, and
 `log` modules, while `config/main.ptc` configures the routes and callbacks.
 
+This is a demonstration of host integration, not part of the supported
+compatibility surface.
+
 The host modules live in [`module`](module):
 
 - `module/http.go` — server, routes, request/response wrappers;
@@ -14,7 +17,7 @@ The host modules live in [`module`](module):
 ## Run
 
 ```sh
-go run ./example
+go run ./example/http
 ```
 
 The server listens on `127.0.0.1:8080`.

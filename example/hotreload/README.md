@@ -4,6 +4,9 @@ A runnable Particle example: the Go host provides `http` and `log` modules,
 while `config/main.ptc` configures a single route. Saving the configuration
 recompiles the script and swaps the routes without restarting the process.
 
+This is a demonstration of host integration, not part of the supported
+compatibility surface.
+
 The host lives in [`main.go`](main.go), [`watch`](watch), and [`module`](module),
 and the configuration in [`config/main.ptc`](config/main.ptc):
 

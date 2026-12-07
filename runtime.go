@@ -9,6 +9,8 @@ import (
 // Lookup may be called concurrently from callback invocations, so shared state
 // must be synchronized by the implementation.
 type Object interface {
+	// Lookup returns the member value for name. The bool result reports
+	// whether the member exists.
 	Lookup(name string) (any, bool)
 }
 
@@ -17,6 +19,7 @@ type Object interface {
 type MutableObject interface {
 	Object
 
+	// Set assigns value to the member name.
 	Set(name string, value any) error
 }
 
@@ -26,6 +29,7 @@ type MutableObject interface {
 type Module interface {
 	Object
 
+	// Name returns the name used by the module("name") built-in.
 	Name() string
 }
 
@@ -34,6 +38,8 @@ type Module interface {
 // native failures that the script may inspect are returned as error values.
 // The same Callable may be invoked concurrently. Panics are not recovered.
 type Callable interface {
+	// Call invokes the callable with Particle arguments and returns Particle
+	// results. A non-nil error aborts evaluation.
 	Call(args ...any) ([]any, error)
 }
 
@@ -42,6 +48,8 @@ type Callable interface {
 type ContextCallable interface {
 	Callable
 
+	// CallContext invokes the callable with ctx. A nil ctx is treated as
+	// context.Background().
 	CallContext(ctx context.Context, args ...any) ([]any, error)
 }
 
@@ -61,16 +69,22 @@ func invokeHost(ctx context.Context, callable hostCallable, args []any) ([]any, 
 
 	values, err := callable.callHost(ctx, hostArgs)
 
+	if err != nil {
+		if _, ok := errors.AsType[*argumentError](err); ok {
+			return nil, err
+		}
+	}
+
+	if len(values) == 0 && err == nil {
+		return nil, nil
+	}
+
 	result := make([]any, 0, len(values)+1)
 	for _, value := range values {
 		result = append(result, fromGo(value))
 	}
 
 	if err != nil {
-		if _, ok := errors.AsType[*argumentError](err); ok {
-			return nil, err
-		}
-
 		result = append(result, err)
 	}
 

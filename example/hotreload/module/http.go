@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/dixerim/particle"
 )
@@ -339,8 +340,9 @@ func (m *HTTP) Init() error {
 		srv.started = true
 
 		srv.httpServer = &http.Server{
-			Addr:    srv.address,
-			Handler: srv,
+			Addr:              srv.address,
+			Handler:           srv,
+			ReadHeaderTimeout: 10 * time.Second,
 		}
 
 		go srv.run(srv.httpServer)

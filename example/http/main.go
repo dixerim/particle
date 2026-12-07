@@ -4,6 +4,7 @@ import (
 	"embed"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/dixerim/particle"
 	"github.com/dixerim/particle/example/http/module"
@@ -46,7 +47,13 @@ func main() {
 
 	log.Printf("listening on http://%s", server.Address())
 
-	if err = http.ListenAndServe(server.Address(), server.Handler()); err != nil {
+	httpServer := &http.Server{
+		Addr:              server.Address(),
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	if err = httpServer.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

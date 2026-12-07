@@ -129,7 +129,7 @@ func (ev *evaluator) eval(scope *fileScope, node expr) ([]any, error) {
 			items[i] = value
 		}
 
-		return []any{NewArray(items)}, nil
+		return []any{&Array{items: items}}, nil
 	case *mapExpr:
 		items := make(map[string]any, len(n.Entries))
 		for _, entry := range n.Entries {
@@ -151,7 +151,7 @@ func (ev *evaluator) eval(scope *fileScope, node expr) ([]any, error) {
 			items[name] = value
 		}
 
-		return []any{NewMap(items)}, nil
+		return []any{&Map{items: items}}, nil
 	default:
 		return nil, fmt.Errorf("unsupported expression %T", node)
 	}
@@ -260,9 +260,14 @@ func (ev *evaluator) binary(operator string, left, right any) (any, error) {
 	case "+", "-", "*", "/", "%":
 		return ev.arithmetic(operator, left, right)
 	case "==":
-		return ev.equal(left, right), nil
+		return ev.equal(left, right)
 	case "!=":
-		return !ev.equal(left, right), nil
+		result, err := ev.equal(left, right)
+		if err != nil {
+			return nil, err
+		}
+
+		return !result, nil
 	case "<", "<=", ">", ">=":
 		return ev.compare(operator, left, right)
 	default:
@@ -390,50 +395,54 @@ func (ev *evaluator) compare(operator string, left, right any) (any, error) {
 	return nil, fmt.Errorf("unsupported operator %q", operator)
 }
 
-func (ev *evaluator) equal(left, right any) bool {
+func (ev *evaluator) equal(left, right any) (bool, error) {
 	if left == nil || right == nil {
-		return left == nil && right == nil
+		return left == nil && right == nil, nil
 	}
 
 	switch l := left.(type) {
 	case int64:
 		switch r := right.(type) {
 		case int64:
-			return l == r
+			return l == r, nil
 		case float64:
-			return float64(l) == r
+			return float64(l) == r, nil
 		}
 	case float64:
 		switch r := right.(type) {
 		case int64:
-			return l == float64(r)
+			return l == float64(r), nil
 		case float64:
-			return l == r
+			return l == r, nil
 		}
 	case bool:
 		r, ok := right.(bool)
 
-		return ok && l == r
+		return ok && l == r, nil
 	case string:
 		r, ok := right.(string)
 
-		return ok && l == r
+		return ok && l == r, nil
 	case *Array:
 		r, ok := right.(*Array)
 
-		return ok && l == r
+		return ok && l == r, nil
 	case *Map:
 		r, ok := right.(*Map)
 
-		return ok && l == r
+		return ok && l == r, nil
 	}
 
 	leftType := reflect.TypeOf(left)
-	if leftType != reflect.TypeOf(right) || !leftType.Comparable() {
-		return false
+	if leftType != reflect.TypeOf(right) {
+		return false, nil
 	}
 
-	return left == right
+	if !leftType.Comparable() {
+		return false, fmt.Errorf("cannot compare %T values", left)
+	}
+
+	return left == right, nil
 }
 
 func (ev *evaluator) callExpr(scope *fileScope, node *callExpr) ([]any, error) {

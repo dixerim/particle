@@ -1,5 +1,7 @@
 # Particle
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/dixerim/particle.svg)](https://pkg.go.dev/github.com/dixerim/particle)
+
 Particle is an extensible configuration language for event-driven servers. A
 Particle script configures native modules, wires them together, and registers
 event handlers. The language itself defines no standard modules; modules are
@@ -23,7 +25,8 @@ See [`testdata/e2e/main.ptc`](testdata/e2e/main.ptc) for the complete
 end-to-end configuration fixture. See [`example/http`](example/http) for a
 runnable HTTP message service configured by Particle, and
 [`example/hotreload`](example/hotreload) for a server that reconfigures its
-routes when the script changes.
+routes when the script changes. The examples are demonstrations for host
+integration; they are not part of the supported compatibility surface.
 
 ## Contents
 
@@ -44,6 +47,7 @@ routes when the script changes.
 - [Native modules](#native-modules)
 - [Grammar](#grammar)
 - [Open questions](#open-questions)
+- [Development](#development)
 
 ## Source files
 
@@ -125,11 +129,27 @@ Data-model details such as numeric width, map key equality, iteration order, and
 error representation come from the Go values exposed by modules. Particle does
 not redefine them.
 
+Integer arithmetic uses two's-complement semantics: `int64` overflow wraps,
+including `MinInt64 / -1` and negation of `MinInt64`. Mixed integer/float
+operations and comparisons convert the integer to `float64`, so values above
+2^53 may lose precision. `NaN` and infinities can only enter from a native
+module; `NaN` is truthy, never equal to itself, and ordered comparisons with it
+are false.
+
+`==` and `!=` compare arrays and maps by reference. Native objects use Go `==`
+when their types are comparable; comparing a non-comparable native object is an
+evaluation error. Values of different types are not equal, except that `int64`
+and `float64` numbers may compare equal.
+
 When a value crosses a native module boundary, the runtime bridges it. Go
 integers and floats become Particle numbers, slices become arrays, string-keyed
 maps become maps, errors stay errors, and other Go values become native objects.
-A Go function may also return an `error` as its last result; the runtime exposes
-it to the script as the last value, with `null` meaning no error.
+`HostFunc` copies arrays and maps across the boundary; native objects are passed
+by reference. A module that needs raw Particle values can implement `Callable`
+directly; such a method receives the original values and is responsible for
+their lifetime. A Go function may also return an `error` as its last result; the
+runtime exposes it to the script as the last value, with `null` meaning no
+error.
 
 Trailing commas are allowed in array literals, map literals, and call argument
 lists:
@@ -238,6 +258,11 @@ errors.
 division truncates toward zero, while mixed or floating-point division produces
 a floating-point result. Division and integer remainder by zero are evaluation
 errors. `%` requires integer operands.
+
+Operands and call arguments are evaluated left to right; map literal entries
+evaluate key then value. `&&` and `||` short-circuit. In an assignment, target
+locations are evaluated before the right-hand side; compound assignment reads
+the current value after the right-hand side and writes once.
 
 Assignment is a statement, not an expression, so `a = b = c;` is not valid.
 Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) and postfix `++`/`--` are also
@@ -457,6 +482,9 @@ modules (see [Access](#access)).
 Maps are open key/value collections: there is no fixed key set. Reading a
 missing key evaluates to `null`.
 
+Duplicate keys in a map literal are allowed; the last entry wins. Iteration
+order over maps is unspecified and may vary between runs.
+
 Out-of-range array access is an error, never `null`.
 
 ```ptc
@@ -480,7 +508,9 @@ frozen. Freezing applies to the collection object, not to the variable name:
 creating another reference to a frozen collection does not make it mutable.
 
 Collections created inside a callback are mutable and belong to that
-invocation.
+invocation. If a collection escapes the invocation through a custom `Callable`,
+it remains mutable; a module must not mutate or retain it after the call unless
+it explicitly takes ownership.
 
 Native objects are not frozen recursively: the language does not traverse
 their internal state. That state is the responsibility of the Go module that
@@ -798,3 +828,11 @@ is raw and may span lines. There is no interpolation.
 ## Open questions
 
 None at the moment.
+
+## Development
+
+Contribution guidelines and local checks are in
+[CONTRIBUTING.md](CONTRIBUTING.md); `make help` lists the local service
+commands. Release history is in [CHANGELOG.md](CHANGELOG.md), compatibility and
+supported Go versions are in [COMPATIBILITY.md](COMPATIBILITY.md), and security
+reports should follow [SECURITY.md](SECURITY.md).

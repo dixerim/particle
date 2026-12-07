@@ -263,9 +263,9 @@ func (p *parser) parseImport() (*importStmt, error) {
 	}
 
 	return &importStmt{
-		sourcePosition: sourcePosition{Pos: start.Pos},
-		Path:           importPath,
-		Alias:          aliasToken.Value,
+		Pos:   start.Pos,
+		Path:  importPath,
+		Alias: aliasToken.Value,
 	}, nil
 }
 
@@ -325,7 +325,7 @@ func (p *parser) parseStmt() (*stmt, error) {
 			break
 		}
 
-		return &stmt{sourcePosition: sourcePosition{Pos: start.Pos}, If: node}, nil
+		return &stmt{Pos: start.Pos, If: node}, nil
 	case "for":
 		p.lex.Next()
 
@@ -362,13 +362,13 @@ func (p *parser) parseStmt() (*stmt, error) {
 		}
 
 		return &stmt{
-			sourcePosition: sourcePosition{Pos: start.Pos},
+			Pos: start.Pos,
 			For: &forStmt{
-				sourcePosition: sourcePosition{Pos: start.Pos},
-				First:          first.Value,
-				Second:         second,
-				Iter:           iter,
-				Body:           body,
+				Pos:    start.Pos,
+				First:  first.Value,
+				Second: second,
+				Iter:   iter,
+				Body:   body,
 			},
 		}, nil
 	case "return":
@@ -390,8 +390,8 @@ func (p *parser) parseStmt() (*stmt, error) {
 		}
 
 		return &stmt{
-			sourcePosition: sourcePosition{Pos: start.Pos},
-			Return:         &returnStmt{Value: value},
+			Pos:    start.Pos,
+			Return: &returnStmt{Value: value},
 		}, nil
 	case "break":
 		p.lex.Next()
@@ -399,14 +399,14 @@ func (p *parser) parseStmt() (*stmt, error) {
 			return nil, err
 		}
 
-		return &stmt{sourcePosition: sourcePosition{Pos: start.Pos}, Break: true}, nil
+		return &stmt{Pos: start.Pos, Break: true}, nil
 	case "continue":
 		p.lex.Next()
 		if err := p.expect(";"); err != nil {
 			return nil, err
 		}
 
-		return &stmt{sourcePosition: sourcePosition{Pos: start.Pos}, Continue: true}, nil
+		return &stmt{Pos: start.Pos, Continue: true}, nil
 	}
 
 	checkpoint := p.lex.MakeCheckpoint()
@@ -449,8 +449,8 @@ func (p *parser) parseStmt() (*stmt, error) {
 					}
 
 					return &stmt{
-						sourcePosition: sourcePosition{Pos: start.Pos},
-						Assign:         assignment,
+						Pos:    start.Pos,
+						Assign: assignment,
 					}, nil
 				}
 
@@ -461,8 +461,8 @@ func (p *parser) parseStmt() (*stmt, error) {
 					}
 
 					return &stmt{
-						sourcePosition: sourcePosition{Pos: start.Pos},
-						IncDec:         statement,
+						Pos:    start.Pos,
+						IncDec: statement,
 					}, nil
 				}
 
@@ -476,8 +476,8 @@ func (p *parser) parseStmt() (*stmt, error) {
 				}
 
 				return &stmt{
-					sourcePosition: sourcePosition{Pos: start.Pos},
-					Expr:           expression,
+					Pos:  start.Pos,
+					Expr: expression,
 				}, nil
 			}
 		}
@@ -596,8 +596,8 @@ func (p *parser) parseTarget() (*target, error) {
 	}
 
 	node := &target{
-		sourcePosition: sourcePosition{Pos: token.Pos},
-		Root:           token.Value,
+		Pos:  token.Pos,
+		Root: token.Value,
 	}
 
 	for {
@@ -615,8 +615,8 @@ func (p *parser) parseTarget() (*target, error) {
 			}
 
 			node.Ops = append(node.Ops, &targetOp{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Index:          index,
+				Pos:   token.Pos,
+				Index: index,
 			})
 		case ".":
 			token := p.lex.Next()
@@ -627,8 +627,8 @@ func (p *parser) parseTarget() (*target, error) {
 			}
 
 			node.Ops = append(node.Ops, &targetOp{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Field:          field.Value,
+				Pos:   token.Pos,
+				Field: field.Value,
 			})
 		default:
 			return node, nil
@@ -678,10 +678,10 @@ func (p *parser) parseBinary(minPrecedence int) (expr, error) {
 		}
 
 		left = &binaryExpr{
-			sourcePosition: sourcePosition{Pos: operator.Pos},
-			Op:             operator.Value,
-			Left:           left,
-			Right:          right,
+			Pos:   operator.Pos,
+			Op:    operator.Value,
+			Left:  left,
+			Right: right,
 		}
 	}
 }
@@ -697,9 +697,9 @@ func (p *parser) parseUnary() (expr, error) {
 		}
 
 		return &unaryExpr{
-			sourcePosition: sourcePosition{Pos: operator.Pos},
-			Op:             operator.Value,
-			Value:          value,
+			Pos:   operator.Pos,
+			Op:    operator.Value,
+			Value: value,
 		}, nil
 	}
 
@@ -745,9 +745,9 @@ func (p *parser) parsePostfix() (expr, error) {
 			}
 
 			current = &callExpr{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Callee:         current,
-				Args:           args,
+				Pos:    token.Pos,
+				Callee: current,
+				Args:   args,
 			}
 		case "[":
 			token := p.lex.Next()
@@ -762,9 +762,9 @@ func (p *parser) parsePostfix() (expr, error) {
 			}
 
 			current = &indexExpr{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Target:         current,
-				Index:          index,
+				Pos:    token.Pos,
+				Target: current,
+				Index:  index,
 			}
 		case ".":
 			token := p.lex.Next()
@@ -775,9 +775,9 @@ func (p *parser) parsePostfix() (expr, error) {
 			}
 
 			current = &fieldExpr{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Target:         current,
-				Name:           field.Value,
+				Pos:    token.Pos,
+				Target: current,
+				Name:   field.Value,
 			}
 		default:
 			return current, nil
@@ -791,9 +791,9 @@ func (p *parser) parsePrimary() (expr, error) {
 	switch token.Type {
 	case numberToken:
 		return &literalExpr{
-			sourcePosition: sourcePosition{Pos: token.Pos},
-			Kind:           literalNumber,
-			Value:          token.Value,
+			Pos:   token.Pos,
+			Kind:  literalNumber,
+			Value: token.Value,
 		}, nil
 	case stringToken:
 		value, err := strconv.Unquote(token.Value)
@@ -802,22 +802,22 @@ func (p *parser) parsePrimary() (expr, error) {
 		}
 
 		return &literalExpr{
-			sourcePosition: sourcePosition{Pos: token.Pos},
-			Kind:           literalString,
-			Value:          value,
+			Pos:   token.Pos,
+			Kind:  literalString,
+			Value: value,
 		}, nil
 	case identToken:
 		switch token.Value {
 		case "null":
 			return &literalExpr{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Kind:           literalNull,
+				Pos:  token.Pos,
+				Kind: literalNull,
 			}, nil
 		case "true", "false":
 			return &literalExpr{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Kind:           literalBool,
-				Value:          token.Value,
+				Pos:   token.Pos,
+				Kind:  literalBool,
+				Value: token.Value,
 			}, nil
 		case "func":
 			value, err := p.parseFunc()
@@ -830,8 +830,8 @@ func (p *parser) parsePrimary() (expr, error) {
 			return value, nil
 		default:
 			return &identExpr{
-				sourcePosition: sourcePosition{Pos: token.Pos},
-				Name:           token.Value,
+				Pos:  token.Pos,
+				Name: token.Value,
 			}, nil
 		}
 	}

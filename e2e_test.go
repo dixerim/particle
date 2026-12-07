@@ -479,13 +479,6 @@ func (c *e2eSMPPClient) Lookup(name string) (any, bool) {
 	}
 }
 
-func (c *e2eSMPPClient) event(event any) Callable {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.events[event]
-}
-
 func (c *e2eSMPPClient) pdu(event any) Callable {
 	c.mu.Lock()
 	defer c.mu.Unlock()

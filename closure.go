@@ -41,20 +41,28 @@ func (c *Closure) CallContext(ctx context.Context, args ...any) ([]any, error) {
 		return nil, err
 	}
 
-	vars := make(map[string]any, len(args))
-	for i, param := range c.node.Params {
-		vars[param] = fromGo(args[i])
+	var vars map[string]any
+
+	if len(args) != 0 {
+		vars = make(map[string]any, len(args))
+
+		for i, param := range c.node.Params {
+			vars[param] = fromGo(args[i])
+		}
 	}
 
-	scope := &fileScope{
+	scope := fileScope{
 		vars:            vars,
 		captured:        c.captured,
 		capturedImports: c.imports,
 	}
 
-	ev := newEvaluatorContext(c.program, ctx)
+	ev := evaluator{
+		program: c.program,
+		ctx:     ctx,
+	}
 
-	err := ev.block(scope, c.node.Body)
+	err := ev.block(&scope, c.node.Body)
 
 	if signal, ok := errors.AsType[returnSignal](err); ok {
 		if signal.value == nil {

@@ -41,7 +41,7 @@ func (w *Watcher) isChanged() bool {
 		return false
 	}
 
-	if info.ModTime() == w.modTime && info.Size() == w.size {
+	if info.ModTime().Equal(w.modTime) && info.Size() == w.size {
 		return false
 	}
 

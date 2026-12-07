@@ -32,6 +32,15 @@ type fileScope struct {
 	bindings        []map[string]any
 }
 
+type reference struct {
+	scope *fileScope
+	pos   lexer.Position
+	root  string
+	base  any
+	last  *targetOp
+	key   any
+}
+
 func (s *fileScope) push(bindings map[string]any) {
 	s.bindings = append(s.bindings, bindings)
 }
@@ -81,6 +90,10 @@ func (s *fileScope) assign(name string, value any) {
 		}
 	}
 
+	if s.vars == nil {
+		s.vars = make(map[string]any)
+	}
+
 	s.vars[name] = value
 }
 
@@ -101,9 +114,6 @@ func newEvaluatorContext(program *Program, ctx context.Context) *evaluator {
 	return &evaluator{
 		program: program,
 		ctx:     ctx,
-		files:   make(map[string]*fileScope),
-		active:  make(map[string]bool),
-		done:    make(map[string]bool),
 	}
 }
 
@@ -112,6 +122,12 @@ func newEvaluator(program *Program) *evaluator {
 }
 
 func (ev *evaluator) file(name string) error {
+	if ev.files == nil {
+		ev.files = make(map[string]*fileScope)
+		ev.active = make(map[string]bool)
+		ev.done = make(map[string]bool)
+	}
+
 	if ev.done[name] {
 		return nil
 	}
@@ -309,18 +325,151 @@ func (ev *evaluator) loopIteration(scope *fileScope, body []*stmt, bindings map[
 	}
 }
 
+func (ev *evaluator) resolveTarget(scope *fileScope, node *target) (reference, error) {
+	ref := reference{
+		scope: scope,
+		pos:   node.Pos,
+		root:  node.Root,
+	}
+
+	if len(node.Ops) == 0 {
+		return ref, nil
+	}
+
+	base, ok := scope.lookup(node.Root)
+	if !ok {
+		return reference{}, diagnose(node.Pos, fmt.Errorf("undefined name %q", node.Root))
+	}
+
+	for i, op := range node.Ops {
+		if i == len(node.Ops)-1 {
+			ref.base = base
+			ref.last = op
+			ref.pos = op.Pos
+
+			if op.Index != nil {
+				key, err := ev.value(scope, op.Index)
+				if err != nil {
+					return reference{}, err
+				}
+
+				ref.key = key
+			}
+
+			return ref, nil
+		}
+
+		next, err := ev.step(scope, base, op)
+		if err != nil {
+			return reference{}, diagnose(op.Pos, err)
+		}
+
+		base = next
+	}
+
+	return ref, nil
+}
+
+func (ev *evaluator) referenceValue(ref reference) (any, error) {
+	if ref.last == nil {
+		value, ok := ref.scope.lookup(ref.root)
+		if !ok {
+			return nil, diagnose(ref.pos, fmt.Errorf("undefined name %q", ref.root))
+		}
+
+		return value, nil
+	}
+
+	if ref.last.Index != nil {
+		value, err := ev.readIndex(ref.base, ref.key)
+		if err != nil {
+			return nil, diagnose(ref.pos, err)
+		}
+
+		return value, nil
+	}
+
+	value, err := ev.member(ref.base, ref.last.Field)
+	if err != nil {
+		return nil, diagnose(ref.pos, err)
+	}
+
+	return value, nil
+}
+
+func (ev *evaluator) writeReference(ref reference, value any) error {
+	if ref.last == nil {
+		ref.scope.assign(ref.root, value)
+
+		return nil
+	}
+
+	if ref.last.Index != nil {
+		return diagnose(ref.pos, ev.writeIndex(ref.base, ref.key, value))
+	}
+
+	return diagnose(ref.pos, ev.writeMember(ref.base, ref.last.Field, value))
+}
+
+func (ev *evaluator) assignReference(ref reference, operator string, value any) error {
+	if operator == "=" {
+		return ev.writeReference(ref, value)
+	}
+
+	current, err := ev.referenceValue(ref)
+	if err != nil {
+		return err
+	}
+
+	result, err := ev.binary(operator, current, value)
+	if err != nil {
+		return diagnose(ref.pos, err)
+	}
+
+	return ev.writeReference(ref, result)
+}
+
 func (ev *evaluator) assign(scope *fileScope, node *assignStmt) error {
+	if len(node.Targets) == 1 {
+		ref, err := ev.resolveTarget(scope, node.Targets[0])
+		if err != nil {
+			return err
+		}
+
+		values, err := ev.expr(scope, node.Value)
+		if err != nil {
+			return err
+		}
+
+		if len(values) != 1 {
+			return fmt.Errorf("assignment expects 1 values, got %d", len(values))
+		}
+
+		return ev.assignReference(ref, node.Op, values[0])
+	}
+
+	refs := make([]reference, len(node.Targets))
+
+	for i, lvalue := range node.Targets {
+		ref, err := ev.resolveTarget(scope, lvalue)
+		if err != nil {
+			return err
+		}
+
+		refs[i] = ref
+	}
+
 	values, err := ev.expr(scope, node.Value)
 	if err != nil {
 		return err
 	}
 
-	if len(values) != len(node.Targets) {
-		return fmt.Errorf("assignment expects %d values, got %d", len(node.Targets), len(values))
+	if len(values) != len(refs) {
+		return fmt.Errorf("assignment expects %d values, got %d", len(refs), len(values))
 	}
 
-	for i, lvalue := range node.Targets {
-		if err = ev.assignTarget(scope, lvalue, node.Op, values[i]); err != nil {
+	for i, ref := range refs {
+		if err = ev.assignReference(ref, node.Op, values[i]); err != nil {
 			return err
 		}
 	}
@@ -328,91 +477,23 @@ func (ev *evaluator) assign(scope *fileScope, node *assignStmt) error {
 	return nil
 }
 
-func (ev *evaluator) assignTarget(scope *fileScope, node *target, operator string, value any) error {
-	if len(node.Ops) == 0 {
-		if operator == "=" {
-			scope.assign(node.Root, value)
-
-			return nil
-		}
-
-		current, ok := scope.lookup(node.Root)
-		if !ok {
-			return diagnose(node.Pos, fmt.Errorf("undefined name %q", node.Root))
-		}
-
-		result, err := ev.binary(operator, current, value)
-		if err != nil {
-			return diagnose(node.Pos, err)
-		}
-
-		scope.assign(node.Root, result)
-
-		return nil
-	}
-
-	base, ok := scope.lookup(node.Root)
-	if !ok {
-		return diagnose(node.Pos, fmt.Errorf("undefined name %q", node.Root))
-	}
-
-	for i, op := range node.Ops {
-		if i != len(node.Ops)-1 {
-			next, err := ev.step(scope, base, op)
-			if err != nil {
-				return diagnose(op.Pos, err)
-			}
-
-			base = next
-
-			continue
-		}
-
-		if op.Index != nil {
-			index, err := ev.value(scope, op.Index)
-			if err != nil {
-				return err
-			}
-
-			if operator == "=" {
-				return diagnose(op.Pos, ev.writeIndex(base, index, value))
-			}
-
-			current, err := ev.readIndex(base, index)
-			if err != nil {
-				return diagnose(op.Pos, err)
-			}
-
-			result, err := ev.binary(operator, current, value)
-			if err != nil {
-				return diagnose(op.Pos, err)
-			}
-
-			return diagnose(op.Pos, ev.writeIndex(base, index, result))
-		}
-
-		if operator == "=" {
-			return diagnose(op.Pos, ev.writeMember(base, op.Field, value))
-		}
-
-		current, err := ev.member(base, op.Field)
-		if err != nil {
-			return diagnose(op.Pos, err)
-		}
-
-		result, err := ev.binary(operator, current, value)
-		if err != nil {
-			return diagnose(op.Pos, err)
-		}
-
-		return diagnose(op.Pos, ev.writeMember(base, op.Field, result))
-	}
-
-	return nil
-}
-
 func (ev *evaluator) incDec(scope *fileScope, node *incDecStmt) error {
-	return ev.assignTarget(scope, node.Target, "+", node.Delta)
+	ref, err := ev.resolveTarget(scope, node.Target)
+	if err != nil {
+		return err
+	}
+
+	current, err := ev.referenceValue(ref)
+	if err != nil {
+		return err
+	}
+
+	result, err := ev.binary("+", current, node.Delta)
+	if err != nil {
+		return diagnose(ref.pos, err)
+	}
+
+	return ev.writeReference(ref, result)
 }
 
 func (ev *evaluator) freeze() {

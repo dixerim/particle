@@ -117,7 +117,7 @@ func TestConfigureContextNil(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = program.ConfigureContext(nil); err != nil {
+	if err = program.ConfigureContext(nil); err != nil { //nolint:staticcheck // nil is treated as context.Background()
 		t.Fatal(err)
 	}
 }

@@ -3,6 +3,7 @@ package particle
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -65,12 +66,27 @@ func (f *hostFailure) Unwrap() error {
 	return f.cause
 }
 
+type nonComparable struct {
+	Items []any
+}
+
+type collectionSink struct {
+	values []any
+}
+
+func (s *collectionSink) Call(args ...any) ([]any, error) {
+	s.values = append(s.values, args...)
+
+	return nil, nil
+}
+
 type evaluatorHost struct {
 	recorded  []any
 	callbacks []Callable
 	object    *evaluatorObject
 	failure   error
 	count     int64
+	sink      *collectionSink
 }
 
 func newEvaluatorHost() *evaluatorHost {
@@ -79,6 +95,7 @@ func newEvaluatorHost() *evaluatorHost {
 			Items: NewArray([]any{int64(0), int64(0)}),
 		},
 		failure: errors.New("host failure"),
+		sink:    &collectionSink{},
 	}
 }
 
@@ -112,6 +129,20 @@ func (h *evaluatorHost) Lookup(name string) (any, bool) {
 		return HostFunc(func(args ...any) ([]any, error) {
 			return []any{h.object}, nil
 		}), true
+	case "NaN":
+		return HostFunc(func(args ...any) ([]any, error) {
+			return []any{math.NaN()}, nil
+		}), true
+	case "Inf":
+		return HostFunc(func(args ...any) ([]any, error) {
+			return []any{math.Inf(1)}, nil
+		}), true
+	case "NonComparable":
+		return HostFunc(func(args ...any) ([]any, error) {
+			return []any{nonComparable{Items: []any{int64(1)}}}, nil
+		}), true
+	case "Sink":
+		return h.sink, true
 	case "Fail":
 		return HostFunc(func(args ...any) ([]any, error) {
 			return []any{"partial"}, h.failure

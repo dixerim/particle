@@ -2,27 +2,35 @@ package particle
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 )
 
 // Value is a Particle value: nil for null, bool, int64 or float64 for numbers,
-// string, *Array, *Map, Callable, error, or an opaque native object.
+// string, *Array, *Map, Callable, error, or an opaque native object. It is an
+// alias for any; hosts must use these representations at the module boundary.
 type Value = any
 
+// Array is an ordered Particle collection. The zero value is not usable; use
+// NewArray.
 type Array struct {
 	items  []any
 	frozen bool
 }
 
+// NewArray creates an array from a copy of items.
 func NewArray(items []any) *Array {
-	return &Array{items: items}
+	return &Array{items: slices.Clone(items)}
 }
 
+// Len returns the number of elements.
 func (a *Array) Len() int {
 	return len(a.items)
 }
 
+// Get returns the element at index. An out-of-range index is an error.
 func (a *Array) Get(index int) (any, error) {
 	if index < 0 || index >= len(a.items) {
 		return nil, fmt.Errorf("array index %d is out of range", index)
@@ -31,6 +39,8 @@ func (a *Array) Get(index int) (any, error) {
 	return a.items[index], nil
 }
 
+// Set replaces the element at index. Out-of-range indexes and frozen arrays
+// are errors.
 func (a *Array) Set(index int, value any) error {
 	if a.frozen {
 		return fmt.Errorf("array is frozen")
@@ -45,27 +55,39 @@ func (a *Array) Set(index int, value any) error {
 	return nil
 }
 
+// Frozen reports whether the array is read-only.
 func (a *Array) Frozen() bool {
 	return a.frozen
 }
 
+// Map is a key/value Particle collection. The zero value is not usable; use
+// NewMap.
 type Map struct {
 	items  map[string]any
 	frozen bool
 }
 
+// NewMap creates a map from a copy of items. A nil map becomes an empty map.
 func NewMap(items map[string]any) *Map {
-	return &Map{items: items}
+	copied := maps.Clone(items)
+	if copied == nil {
+		copied = make(map[string]any)
+	}
+
+	return &Map{items: copied}
 }
 
+// Len returns the number of entries.
 func (m *Map) Len() int {
 	return len(m.items)
 }
 
+// Get returns the value for key, or nil when the key is missing.
 func (m *Map) Get(key string) any {
 	return m.items[key]
 }
 
+// Set inserts or replaces an entry. Frozen maps are errors.
 func (m *Map) Set(key string, value any) error {
 	if m.frozen {
 		return fmt.Errorf("map is frozen")
@@ -76,6 +98,7 @@ func (m *Map) Set(key string, value any) error {
 	return nil
 }
 
+// Frozen reports whether the map is read-only.
 func (m *Map) Frozen() bool {
 	return m.frozen
 }
@@ -143,7 +166,7 @@ func fromGo(value any) any {
 			items[i] = fromGo(reflectValue.Index(i).Interface())
 		}
 
-		return NewArray(items)
+		return &Array{items: items}
 	case reflect.Map:
 		if reflectValue.Type().Key().Kind() != reflect.String {
 			return value
@@ -154,7 +177,7 @@ func fromGo(value any) any {
 			items[iter.Key().String()] = fromGo(iter.Value().Interface())
 		}
 
-		return NewMap(items)
+		return &Map{items: items}
 	default:
 		return value
 	}

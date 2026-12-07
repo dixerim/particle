@@ -7,6 +7,41 @@ import (
 	"testing"
 )
 
+func TestNewArrayCopies(t *testing.T) {
+	items := []any{int64(1)}
+	array := NewArray(items)
+
+	items[0] = int64(2)
+
+	value, err := array.Get(0)
+	if err != nil || value != int64(1) {
+		t.Fatalf("expected copied array value 1, got %#v (%v)", value, err)
+	}
+}
+
+func TestNewMapCopies(t *testing.T) {
+	items := map[string]any{"key": int64(1)}
+	mapping := NewMap(items)
+
+	items["key"] = int64(2)
+
+	if value := mapping.Get("key"); value != int64(1) {
+		t.Fatalf("expected copied map value 1, got %#v", value)
+	}
+}
+
+func TestNewMapNil(t *testing.T) {
+	mapping := NewMap(nil)
+
+	if err := mapping.Set("key", int64(1)); err != nil {
+		t.Fatal(err)
+	}
+
+	if value := mapping.Get("key"); value != int64(1) {
+		t.Fatalf("expected map value 1, got %#v", value)
+	}
+}
+
 func TestArrayValue(t *testing.T) {
 	array := NewArray([]any{int64(1), "two"})
 

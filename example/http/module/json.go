@@ -2,7 +2,6 @@ package module
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/octetworks/particle"
 )
@@ -23,13 +22,18 @@ func (m *JSON) Lookup(name string) (any, bool) {
 	}
 
 	return particle.HostFunc(func(args ...any) ([]any, error) {
-		text, ok := args[0].(string)
-		if !ok {
-			return []any{nil, fmt.Errorf("json.Decode expects a string, got %T", args[0])}, nil
+		values := particle.Args(args)
+		if err := values.Expect(1); err != nil {
+			return nil, err
+		}
+
+		text, err := values.String(0)
+		if err != nil {
+			return nil, err
 		}
 
 		var value any
-		if err := json.Unmarshal([]byte(text), &value); err != nil {
+		if err = json.Unmarshal([]byte(text), &value); err != nil {
 			return []any{nil, err}, nil
 		}
 

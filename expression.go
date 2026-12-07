@@ -478,7 +478,7 @@ func (ev *evaluator) callExpr(scope *fileScope, node *callExpr) ([]any, error) {
 		return nil, fmt.Errorf("%T is not callable", callee)
 	}
 
-	values, err := callable.Call(arguments...)
+	values, err := CallWithContext(ev.ctx, callable, arguments...)
 	if err != nil {
 		return nil, err
 	}

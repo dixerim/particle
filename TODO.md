@@ -138,19 +138,19 @@
 
 - [x] decision: do not recover module panics; a panic is a host application bug
 - [x] document the panic contract in README and in the `Module`/`HostFunc` docs
-- [ ] argument binding helpers that check arity and types and return errors
-- [ ] update `example/*` modules to validate arguments instead of indexing `args[0]`
-- [ ] tests for module argument errors and for the error-value vs hard-error split
+- [x] argument binding helpers that check arity and types and return errors
+- [x] update `example/*` modules to validate arguments instead of indexing `args[0]`
+- [x] tests for module argument errors and for the error-value vs hard-error split
 
 ### Public API
 
-- [ ] callback cancellation: optional `ContextCallable` (preferred) or change `Callable`
-- [ ] pin the allowed `Value` set or introduce a defined value type
-- [ ] `Program.Configure` lifecycle: single use, repeat behavior, partial module state on failure
-- [ ] `NewArray`/`NewMap`: copy the input or document ownership transfer
-- [ ] clarify hard errors (`Callable.Call`) vs Particle error values (`HostFunc` result)
-- [ ] `doc.go` and package documentation
-- [ ] audit the exported API for things that cannot change after v1
+- [x] optional `ContextCallable`, `HostFuncContext`, `ConfigureContext`, `CallContext`, `CallWithContext`
+- [x] pin the allowed `Value` set and keep the `any` alias
+- [x] `Program.Configure` is single-use; `ConfigureContext` supports cancellation
+- [x] `NewArray`/`NewMap` copy their input
+- [x] clarify hard errors (`Callable.Call`) vs Particle error values (`HostFunc` result)
+- [x] `doc.go` and package documentation
+- [x] audit the exported API for things that cannot change after v1
 
 ### Semantics
 

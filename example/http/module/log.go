@@ -37,21 +37,19 @@ func (m *Log) Lookup(name string) (any, bool) {
 }
 
 func (m *Log) format(args []any) string {
-	if len(args) == 0 {
-		return ""
-	}
+	values := particle.Args(args)
 
-	format, ok := args[0].(string)
-	if !ok {
+	format, err := values.String(0)
+	if err != nil {
 		return fmt.Sprint(args...)
 	}
 
-	if len(args) == 1 {
+	if values.Len() == 1 {
 		return format
 	}
 
-	if values, ok := args[1].([]any); ok {
-		return fmt.Sprintf(format, values...)
+	if items, err := values.Array(1); err == nil {
+		return fmt.Sprintf(format, items...)
 	}
 
 	return fmt.Sprintf(format, args[1:]...)

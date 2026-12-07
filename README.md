@@ -639,6 +639,11 @@ must be safe for concurrent calls or synchronize internally. There is no
 autonomous script loop; if periodic work is needed, a module must drive it by
 invoking a callback.
 
+The host can associate a context with configuration and callback invocations.
+The evaluator checks cancellation between statements and loop iterations and
+passes the context to context-aware module methods; cancellation errors are
+reported with the statement position.
+
 The language does not define a concurrency model or process lifetime; those are
 decided by the Go host.
 
@@ -708,8 +713,20 @@ values.
 Module methods are host code. Particle does not recover panics: a panic in a
 module method is a bug in the embedding application and is not converted into a
 script error. Modules must validate the arguments they receive. With
-`HostFunc`, a returned `error` becomes a Particle error value; a non-nil error
-returned by `Callable.Call` aborts evaluation.
+`HostFunc`, a returned `error` normally becomes a Particle error value; a
+non-nil error returned by `Callable.Call` aborts evaluation.
+
+Host modules use `particle.Args` to check arity and argument types without
+panicking. `Expect` and `AtLeast` validate the argument count; `String`, `Int`,
+`Float`, `Bool`, `Array`, `Map`, `Callable`, `Object`, and `Value` return a
+checked value or an error. `HostFunc` treats `Args` errors and errors created
+with `ArgumentErrorf` as hard evaluation errors, so an invalid module call
+aborts with a diagnostic instead of producing a value.
+
+Module methods that need cancellation use `HostFuncContext` or implement
+`ContextCallable`. `CallWithContext` is the recommended way for a module to
+invoke a callback: it propagates the context to a `ContextCallable` and falls
+back to `Callable.Call` otherwise.
 
 Maps are Go maps exposed by modules. A lookup uses Go's comma-ok form: a missing
 key becomes Particle `null`. A present key with a Go `nil` value also becomes

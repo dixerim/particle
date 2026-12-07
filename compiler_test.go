@@ -3,6 +3,7 @@ package particle
 import (
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 )
@@ -15,6 +16,18 @@ func (m testModule) Name() string {
 
 func (m testModule) Lookup(name string) (any, bool) {
 	return nil, false
+}
+
+type configureRunner struct {
+	program *Program
+	results chan<- error
+	wait    *sync.WaitGroup
+}
+
+func (r *configureRunner) run() {
+	defer r.wait.Done()
+
+	r.results <- r.program.Configure()
 }
 
 func TestCompilerCompile(t *testing.T) {
@@ -73,6 +86,66 @@ func TestCompilerReusable(t *testing.T) {
 
 	if len(secondProgram.files) != 1 {
 		t.Fatalf("expected 1 file in the second program, got %d", len(secondProgram.files))
+	}
+}
+
+func TestProgramConfigureOnce(t *testing.T) {
+	program, err := compileTestProgram(t, sourceFS("value = 1;\n"), "main.ptc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = program.Configure(); err != nil {
+		t.Fatal(err)
+	}
+
+	err = program.Configure()
+	if err == nil || !strings.Contains(err.Error(), "program is already configured") {
+		t.Fatalf("expected already configured error, got %v", err)
+	}
+}
+
+func TestProgramConfigureConcurrent(t *testing.T) {
+	program, err := compileTestProgram(t, sourceFS("value = 1;\n"), "main.ptc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results := make(chan error, 2)
+
+	var wait sync.WaitGroup
+
+	for range 2 {
+		wait.Add(1)
+
+		runner := &configureRunner{
+			program: program,
+			results: results,
+			wait:    &wait,
+		}
+
+		go runner.run()
+	}
+
+	wait.Wait()
+	close(results)
+
+	var succeeded int
+
+	for err = range results {
+		if err == nil {
+			succeeded++
+
+			continue
+		}
+
+		if !strings.Contains(err.Error(), "program is already configured") {
+			t.Fatalf("unexpected configure error: %v", err)
+		}
+	}
+
+	if succeeded != 1 {
+		t.Fatalf("expected exactly one successful configuration, got %d", succeeded)
 	}
 }
 

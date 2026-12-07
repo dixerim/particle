@@ -1,6 +1,7 @@
 package particle
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -85,19 +86,29 @@ func (s *fileScope) assign(name string, value any) {
 
 type evaluator struct {
 	program  *Program
+	ctx      context.Context
 	files    map[string]*fileScope
 	active   map[string]bool
 	done     map[string]bool
 	closures []*Closure
 }
 
-func newEvaluator(program *Program) *evaluator {
+func newEvaluatorContext(program *Program, ctx context.Context) *evaluator {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	return &evaluator{
 		program: program,
+		ctx:     ctx,
 		files:   make(map[string]*fileScope),
 		active:  make(map[string]bool),
 		done:    make(map[string]bool),
 	}
+}
+
+func newEvaluator(program *Program) *evaluator {
+	return newEvaluatorContext(program, context.Background())
 }
 
 func (ev *evaluator) file(name string) error {
@@ -148,6 +159,10 @@ func (ev *evaluator) file(name string) error {
 
 func (ev *evaluator) block(scope *fileScope, body []*stmt) error {
 	for _, node := range body {
+		if err := ev.ctx.Err(); err != nil {
+			return diagnose(node.Pos, err)
+		}
+
 		if err := ev.stmt(scope, node); err != nil {
 			return diagnose(node.Pos, err)
 		}
@@ -274,6 +289,10 @@ func (ev *evaluator) forStmt(scope *fileScope, node *forStmt) error {
 }
 
 func (ev *evaluator) loopIteration(scope *fileScope, body []*stmt, bindings map[string]any) (bool, error) {
+	if err := ev.ctx.Err(); err != nil {
+		return false, err
+	}
+
 	scope.push(bindings)
 	err := ev.block(scope, body)
 	scope.pop()
@@ -402,10 +421,12 @@ func (ev *evaluator) freeze() {
 	}
 }
 
-// Configure executes the entry file and its imports in dependency order.
-// It returns nil when configuration completes or when it returns successfully.
-func (p *Program) Configure() error {
-	ev := newEvaluator(p)
+func (p *Program) configure(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	ev := newEvaluatorContext(p, ctx)
 	err := ev.file(p.entry)
 
 	if signal, ok := errors.AsType[returnSignal](err); ok {
@@ -430,4 +451,32 @@ func (p *Program) Configure() error {
 	ev.freeze()
 
 	return nil
+}
+
+// ConfigureContext executes the entry file and its imports in dependency order.
+// Configuration stops when ctx is cancelled between statements or loop
+// iterations. A nil ctx is treated as context.Background(). On failure, module
+// state may be partially initialized.
+func (p *Program) ConfigureContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	p.configureMtx.Lock()
+	defer p.configureMtx.Unlock()
+
+	if p.configured {
+		return fmt.Errorf("program is already configured")
+	}
+
+	p.configured = true
+
+	return p.configure(ctx)
+}
+
+// Configure executes the entry file and its imports in dependency order.
+// It returns nil when configuration completes or when it returns successfully.
+// Configure may be called once per Program.
+func (p *Program) Configure() error {
+	return p.ConfigureContext(context.Background())
 }

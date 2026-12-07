@@ -26,8 +26,20 @@ func (m *HTTP) Lookup(name string) (any, bool) {
 	switch name {
 	case "Server":
 		return particle.HostFunc(func(args ...any) ([]any, error) {
-			config, _ := args[0].(map[string]any)
-			address, _ := config["address"].(string)
+			values := particle.Args(args)
+			if err := values.Expect(1); err != nil {
+				return nil, err
+			}
+
+			config, err := values.Map(0)
+			if err != nil {
+				return nil, err
+			}
+
+			address, ok := config["address"].(string)
+			if !ok {
+				return nil, particle.ArgumentErrorf("config \"address\" must be a string, got %T", config["address"])
+			}
 
 			server := &Server{
 				address: address,
@@ -84,14 +96,20 @@ func (s *Server) Lookup(name string) (any, bool) {
 }
 
 func (s *Server) route(method string, args []any) error {
-	path, ok := args[0].(string)
-	if !ok {
-		return fmt.Errorf("route path must be a string, got %T", args[0])
+	values := particle.Args(args)
+
+	if err := values.Expect(2); err != nil {
+		return err
 	}
 
-	callback, ok := args[1].(particle.Callable)
-	if !ok {
-		return fmt.Errorf("route callback expected, got %T", args[1])
+	path, err := values.String(0)
+	if err != nil {
+		return err
+	}
+
+	callback, err := values.Callable(1)
+	if err != nil {
+		return err
 	}
 
 	s.mux.Handle(method+" "+path, &routeHandler{callback: callback})
@@ -125,7 +143,7 @@ func (h *routeHandler) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 		request: request,
 	}
 
-	if _, err = h.callback.Call(callRequest, response); err != nil {
+	if _, err = particle.CallWithContext(request.Context(), h.callback, callRequest, response); err != nil {
 		log.Printf("callback error: %v", err)
 		response.writeError(http.StatusInternalServerError, "internal server error")
 
@@ -152,7 +170,15 @@ func (r *httpRequest) Lookup(name string) (any, bool) {
 		return r.request.URL.Path, true
 	case "PathValue":
 		return particle.HostFunc(func(args ...any) ([]any, error) {
-			key, _ := args[0].(string)
+			values := particle.Args(args)
+			if err := values.Expect(1); err != nil {
+				return nil, err
+			}
+
+			key, err := values.String(0)
+			if err != nil {
+				return nil, err
+			}
 
 			return []any{r.request.PathValue(key)}, nil
 		}), true
@@ -173,11 +199,21 @@ func (r *httpResponse) Lookup(name string) (any, bool) {
 		return int64(r.status), true
 	case "Json":
 		return particle.HostFunc(func(args ...any) ([]any, error) {
+			values := particle.Args(args)
+			if err := values.Expect(1); err != nil {
+				return nil, err
+			}
+
+			value, err := values.Value(0)
+			if err != nil {
+				return nil, err
+			}
+
 			if r.written {
 				return nil, fmt.Errorf("response already written")
 			}
 
-			data, err := json.Marshal(args[0])
+			data, err := json.Marshal(value)
 			if err != nil {
 				r.writeError(http.StatusInternalServerError, "cannot encode response")
 

@@ -1,6 +1,7 @@
 package particle
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -25,9 +26,19 @@ func (c *Closure) freeze() {
 	}
 }
 
-func (c *Closure) Call(args ...any) ([]any, error) {
+// CallContext invokes the callback with ctx and propagates it to module calls.
+// A nil ctx is treated as context.Background().
+func (c *Closure) CallContext(ctx context.Context, args ...any) ([]any, error) {
 	if len(args) != len(c.node.Params) {
 		return nil, fmt.Errorf("%s: callback expects %d arguments, got %d", c.node.Pos, len(c.node.Params), len(args))
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	vars := make(map[string]any, len(args))
@@ -41,7 +52,7 @@ func (c *Closure) Call(args ...any) ([]any, error) {
 		capturedImports: c.imports,
 	}
 
-	ev := newEvaluator(c.program)
+	ev := newEvaluatorContext(c.program, ctx)
 
 	err := ev.block(scope, c.node.Body)
 
@@ -64,3 +75,10 @@ func (c *Closure) Call(args ...any) ([]any, error) {
 
 	return nil, nil
 }
+
+// Call invokes the callback with a background context.
+func (c *Closure) Call(args ...any) ([]any, error) {
+	return c.CallContext(context.Background(), args...)
+}
+
+var _ ContextCallable = (*Closure)(nil)

@@ -26,17 +26,35 @@ func (m *Cache) Lookup(name string) (any, bool) {
 	switch name {
 	case "Set":
 		return particle.HostFunc(func(args ...any) ([]any, error) {
+			values := particle.Args(args)
+			if err := values.Expect(1); err != nil {
+				return nil, err
+			}
+
+			value, err := values.Value(0)
+			if err != nil {
+				return nil, err
+			}
+
 			id := strconv.FormatInt(m.next.Add(1), 10)
 
 			m.mu.Lock()
-			m.items[id] = args[0]
+			m.items[id] = value
 			m.mu.Unlock()
 
 			return []any{id}, nil
 		}), true
 	case "Get":
 		return particle.HostFunc(func(args ...any) ([]any, error) {
-			id, _ := args[0].(string)
+			values := particle.Args(args)
+			if err := values.Expect(1); err != nil {
+				return nil, err
+			}
+
+			id, err := values.String(0)
+			if err != nil {
+				return nil, err
+			}
 
 			m.mu.RLock()
 			value, ok := m.items[id]

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/alecthomas/participle/v2/lexer"
 )
@@ -19,11 +20,15 @@ type Compiler struct {
 }
 
 // Program is a compiled Particle script and its registered native modules.
-// It is immutable after Compile and can be shared by concurrent callbacks.
+// The compiled script is immutable and can be shared by concurrent callbacks.
+// Configuration may be run once per Program; a second Configure call fails.
 type Program struct {
 	entry   string
 	files   map[string]*file
 	modules map[string]Module
+
+	configureMtx sync.Mutex
+	configured   bool
 }
 
 // NewCompiler creates a compiler with no registered modules.

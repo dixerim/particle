@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/alecthomas/participle/v2/lexer"
 )
 
 type nameAnalysis struct {
-	file        string
 	info        *fileInfo
 	locals      map[string]bool
 	captured    map[string]bool
@@ -70,7 +71,7 @@ func (a *nameAnalysis) special(name string) bool {
 	return ok
 }
 
-func (a *nameAnalysis) readName(name string) error {
+func (a *nameAnalysis) readName(name string, pos lexer.Position) error {
 	for _, binding := range slices.Backward(a.bindings) {
 		if binding[name] {
 			return nil
@@ -79,7 +80,7 @@ func (a *nameAnalysis) readName(name string) error {
 
 	if a.locals[name] {
 		if !a.assigned[name] {
-			return fmt.Errorf("%s: %q is used before assignment", a.file, name)
+			return fmt.Errorf("%s: %q is used before assignment", pos, name)
 		}
 
 		return nil
@@ -93,7 +94,7 @@ func (a *nameAnalysis) readName(name string) error {
 		return nil
 	}
 
-	return fmt.Errorf("%s: undefined name %q", a.file, name)
+	return fmt.Errorf("%s: undefined name %q", pos, name)
 }
 
 func (a *nameAnalysis) assignName(name string) {
@@ -124,6 +125,8 @@ func (a *nameAnalysis) stmt(s *stmt) error {
 		return a.forStmt(s.For)
 	case s.Assign != nil:
 		return a.assign(s.Assign)
+	case s.IncDec != nil:
+		return a.incDec(s.IncDec)
 	case s.Expr != nil:
 		return a.expr(s.Expr)
 	}
@@ -247,14 +250,40 @@ func (a *nameAnalysis) assign(n *assignStmt) error {
 		}
 	}
 
+	if n.Op != "=" {
+		for _, lvalue := range n.Targets {
+			if len(lvalue.Ops) != 0 {
+				continue
+			}
+
+			if err := a.readName(lvalue.Root, lvalue.Pos); err != nil {
+				return err
+			}
+		}
+	}
+
 	if err := a.expr(n.Value); err != nil {
 		return err
 	}
 
-	for _, lvalue := range n.Targets {
-		if len(lvalue.Ops) == 0 {
-			a.assignName(lvalue.Root)
+	if n.Op == "=" {
+		for _, lvalue := range n.Targets {
+			if len(lvalue.Ops) == 0 {
+				a.assignName(lvalue.Root)
+			}
 		}
+	}
+
+	return nil
+}
+
+func (a *nameAnalysis) incDec(n *incDecStmt) error {
+	if err := a.target(n.Target); err != nil {
+		return err
+	}
+
+	if len(n.Target.Ops) == 0 {
+		return a.readName(n.Target.Root, n.Target.Pos)
 	}
 
 	return nil
@@ -266,7 +295,7 @@ func (a *nameAnalysis) target(t *target) error {
 	}
 
 	if !a.special(t.Root) {
-		if err := a.readName(t.Root); err != nil {
+		if err := a.readName(t.Root, t.Pos); err != nil {
 			return err
 		}
 	}
@@ -291,7 +320,7 @@ func (a *nameAnalysis) expr(e expr) error {
 			return nil
 		}
 
-		return a.readName(n.Name)
+		return a.readName(n.Name, n.Pos)
 	case *unaryExpr:
 		return a.expr(n.Value)
 	case *binaryExpr:
@@ -375,7 +404,6 @@ func (a *nameAnalysis) funcExpr(n *funcExpr) error {
 	}
 
 	child := &nameAnalysis{
-		file:        a.file,
 		info:        a.info,
 		locals:      locals.names,
 		captured:    a.snapshot(),
@@ -418,7 +446,6 @@ func (r *resolver) analyzeNames() error {
 	for _, name := range slices.Sorted(maps.Keys(r.files)) {
 		info := r.files[name]
 		analysis := &nameAnalysis{
-			file:     name,
 			info:     info,
 			locals:   info.declarations.names,
 			captured: make(map[string]bool),

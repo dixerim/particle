@@ -7,23 +7,34 @@ import (
 	"github.com/alecthomas/participle/v2/lexer"
 )
 
+type sourcePosition struct {
+	Pos lexer.Position
+}
+
+func (p sourcePosition) position() lexer.Position {
+	return p.Pos
+}
+
 type file struct {
 	Imports []*importStmt
 	Body    []*stmt
 }
 
 type importStmt struct {
+	sourcePosition
 	Path  string
 	Alias string
 }
 
 type stmt struct {
+	sourcePosition
 	If       *ifStmt
 	For      *forStmt
 	Return   *returnStmt
 	Break    bool
 	Continue bool
 	Assign   *assignStmt
+	IncDec   *incDecStmt
 	Expr     expr
 }
 
@@ -43,6 +54,7 @@ type elseBranch struct {
 }
 
 type forStmt struct {
+	sourcePosition
 	First  string
 	Second string
 	Iter   expr
@@ -51,21 +63,30 @@ type forStmt struct {
 
 type assignStmt struct {
 	Targets []*target
+	Op      string
 	Value   expr
 }
 
+type incDecStmt struct {
+	Target *target
+	Delta  int64
+}
+
 type target struct {
+	sourcePosition
 	Root string
 	Ops  []*targetOp
 }
 
 type targetOp struct {
+	sourcePosition
 	Index expr
 	Field string
 }
 
 type expr interface {
 	isExpr()
+	position() lexer.Position
 }
 
 type literalKind int
@@ -78,6 +99,7 @@ const (
 )
 
 type literalExpr struct {
+	sourcePosition
 	Kind  literalKind
 	Value string
 }
@@ -85,12 +107,14 @@ type literalExpr struct {
 func (*literalExpr) isExpr() {}
 
 type identExpr struct {
+	sourcePosition
 	Name string
 }
 
 func (*identExpr) isExpr() {}
 
 type unaryExpr struct {
+	sourcePosition
 	Op    string
 	Value expr
 }
@@ -98,6 +122,7 @@ type unaryExpr struct {
 func (*unaryExpr) isExpr() {}
 
 type binaryExpr struct {
+	sourcePosition
 	Op    string
 	Left  expr
 	Right expr
@@ -106,6 +131,7 @@ type binaryExpr struct {
 func (*binaryExpr) isExpr() {}
 
 type callExpr struct {
+	sourcePosition
 	Callee expr
 	Args   []expr
 }
@@ -113,6 +139,7 @@ type callExpr struct {
 func (*callExpr) isExpr() {}
 
 type indexExpr struct {
+	sourcePosition
 	Target expr
 	Index  expr
 }
@@ -120,6 +147,7 @@ type indexExpr struct {
 func (*indexExpr) isExpr() {}
 
 type fieldExpr struct {
+	sourcePosition
 	Target expr
 	Name   string
 }
@@ -132,6 +160,7 @@ type importRef struct {
 }
 
 type funcExpr struct {
+	sourcePosition
 	Params      []string
 	Body        []*stmt
 	Free        []string
@@ -141,12 +170,14 @@ type funcExpr struct {
 func (*funcExpr) isExpr() {}
 
 type arrayExpr struct {
+	sourcePosition
 	Values []expr
 }
 
 func (*arrayExpr) isExpr() {}
 
 type mapExpr struct {
+	sourcePosition
 	Entries []*mapEntry
 }
 
@@ -202,6 +233,8 @@ func (p *parser) parseFile() (*file, error) {
 }
 
 func (p *parser) parseImport() (*importStmt, error) {
+	start := p.lex.Peek()
+
 	if err := p.expect("import"); err != nil {
 		return nil, err
 	}
@@ -229,11 +262,16 @@ func (p *parser) parseImport() (*importStmt, error) {
 		return nil, err
 	}
 
-	return &importStmt{Path: importPath, Alias: aliasToken.Value}, nil
+	return &importStmt{
+		sourcePosition: sourcePosition{Pos: start.Pos},
+		Path:           importPath,
+		Alias:          aliasToken.Value,
+	}, nil
 }
 
 func (p *parser) parseStmt() (*stmt, error) {
-	token := p.lex.Peek()
+	start := p.lex.Peek()
+	token := start
 	if token.EOF() || token.Value == "}" {
 		return nil, nil
 	}
@@ -287,7 +325,7 @@ func (p *parser) parseStmt() (*stmt, error) {
 			break
 		}
 
-		return &stmt{If: node}, nil
+		return &stmt{sourcePosition: sourcePosition{Pos: start.Pos}, If: node}, nil
 	case "for":
 		p.lex.Next()
 
@@ -323,7 +361,16 @@ func (p *parser) parseStmt() (*stmt, error) {
 			return nil, err
 		}
 
-		return &stmt{For: &forStmt{First: first.Value, Second: second, Iter: iter, Body: body}}, nil
+		return &stmt{
+			sourcePosition: sourcePosition{Pos: start.Pos},
+			For: &forStmt{
+				sourcePosition: sourcePosition{Pos: start.Pos},
+				First:          first.Value,
+				Second:         second,
+				Iter:           iter,
+				Body:           body,
+			},
+		}, nil
 	case "return":
 		p.lex.Next()
 
@@ -342,25 +389,29 @@ func (p *parser) parseStmt() (*stmt, error) {
 			return nil, err
 		}
 
-		return &stmt{Return: &returnStmt{Value: value}}, nil
+		return &stmt{
+			sourcePosition: sourcePosition{Pos: start.Pos},
+			Return:         &returnStmt{Value: value},
+		}, nil
 	case "break":
 		p.lex.Next()
 		if err := p.expect(";"); err != nil {
 			return nil, err
 		}
 
-		return &stmt{Break: true}, nil
+		return &stmt{sourcePosition: sourcePosition{Pos: start.Pos}, Break: true}, nil
 	case "continue":
 		p.lex.Next()
 		if err := p.expect(";"); err != nil {
 			return nil, err
 		}
 
-		return &stmt{Continue: true}, nil
+		return &stmt{sourcePosition: sourcePosition{Pos: start.Pos}, Continue: true}, nil
 	}
 
 	checkpoint := p.lex.MakeCheckpoint()
 	assign := false
+	incDec := false
 	depth := 0
 
 	for {
@@ -379,9 +430,13 @@ func (p *parser) parseStmt() (*stmt, error) {
 			depth++
 		case ")", "]", "}":
 			depth--
-		case "=":
+		case "=", "+=", "-=", "*=", "/=", "%=":
 			if depth == 0 {
 				assign = true
+			}
+		case "++", "--":
+			if depth == 0 {
+				incDec = true
 			}
 		case ";":
 			if depth == 0 {
@@ -393,7 +448,22 @@ func (p *parser) parseStmt() (*stmt, error) {
 						return nil, err
 					}
 
-					return &stmt{Assign: assignment}, nil
+					return &stmt{
+						sourcePosition: sourcePosition{Pos: start.Pos},
+						Assign:         assignment,
+					}, nil
+				}
+
+				if incDec {
+					statement, err := p.parseIncDec()
+					if err != nil {
+						return nil, err
+					}
+
+					return &stmt{
+						sourcePosition: sourcePosition{Pos: start.Pos},
+						IncDec:         statement,
+					}, nil
 				}
 
 				expression, err := p.parseExpr()
@@ -405,7 +475,10 @@ func (p *parser) parseStmt() (*stmt, error) {
 					return nil, err
 				}
 
-				return &stmt{Expr: expression}, nil
+				return &stmt{
+					sourcePosition: sourcePosition{Pos: start.Pos},
+					Expr:           expression,
+				}, nil
 			}
 		}
 	}
@@ -460,8 +533,22 @@ func (p *parser) parseAssignment() (*assignStmt, error) {
 		p.lex.Next()
 	}
 
-	if err := p.expect("="); err != nil {
-		return nil, err
+	operatorToken := p.lex.Next()
+
+	operator := operatorToken.Value
+
+	switch operator {
+	case "=", "+=", "-=", "*=", "/=", "%=":
+	default:
+		return nil, fmt.Errorf("%s: unexpected assignment operator %q", operatorToken.Pos, operator)
+	}
+
+	if operator != "=" {
+		if len(targets) != 1 {
+			return nil, fmt.Errorf("%s: compound assignment expects a single target", operatorToken.Pos)
+		}
+
+		operator = operator[:len(operator)-1]
 	}
 
 	value, err := p.parseExpr()
@@ -469,11 +556,37 @@ func (p *parser) parseAssignment() (*assignStmt, error) {
 		return nil, err
 	}
 
-	if err := p.expect(";"); err != nil {
+	if err = p.expect(";"); err != nil {
 		return nil, err
 	}
 
-	return &assignStmt{Targets: targets, Value: value}, nil
+	return &assignStmt{Targets: targets, Op: operator, Value: value}, nil
+}
+
+func (p *parser) parseIncDec() (*incDecStmt, error) {
+	lvalue, err := p.parseTarget()
+	if err != nil {
+		return nil, err
+	}
+
+	operator := p.lex.Next()
+
+	var delta int64
+
+	switch operator.Value {
+	case "++":
+		delta = 1
+	case "--":
+		delta = -1
+	default:
+		return nil, fmt.Errorf("%s: expected \"++\" or \"--\", got %q", operator.Pos, operator.Value)
+	}
+
+	if err = p.expect(";"); err != nil {
+		return nil, err
+	}
+
+	return &incDecStmt{Target: lvalue, Delta: delta}, nil
 }
 
 func (p *parser) parseTarget() (*target, error) {
@@ -482,32 +595,41 @@ func (p *parser) parseTarget() (*target, error) {
 		return nil, fmt.Errorf("%s: expected identifier", token.Pos)
 	}
 
-	node := &target{Root: token.Value}
+	node := &target{
+		sourcePosition: sourcePosition{Pos: token.Pos},
+		Root:           token.Value,
+	}
 
 	for {
 		switch p.lex.Peek().Value {
 		case "[":
-			p.lex.Next()
+			token := p.lex.Next()
 
 			index, err := p.parseExpr()
 			if err != nil {
 				return nil, err
 			}
 
-			if err := p.expect("]"); err != nil {
+			if err = p.expect("]"); err != nil {
 				return nil, err
 			}
 
-			node.Ops = append(node.Ops, &targetOp{Index: index})
+			node.Ops = append(node.Ops, &targetOp{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Index:          index,
+			})
 		case ".":
-			p.lex.Next()
+			token := p.lex.Next()
 
 			field := p.lex.Next()
 			if field.Type != identToken {
 				return nil, fmt.Errorf("%s: expected identifier", field.Pos)
 			}
 
-			node.Ops = append(node.Ops, &targetOp{Field: field.Value})
+			node.Ops = append(node.Ops, &targetOp{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Field:          field.Value,
+			})
 		default:
 			return node, nil
 		}
@@ -536,35 +658,49 @@ func (p *parser) parseBinary(minPrecedence int) (expr, error) {
 			precedence = 2
 		case "==", "!=":
 			precedence = 3
-		case "+":
+		case "<", "<=", ">", ">=":
 			precedence = 4
+		case "+", "-":
+			precedence = 5
+		case "*", "/", "%":
+			precedence = 6
 		}
 
 		if precedence == 0 || precedence < minPrecedence {
 			return left, nil
 		}
 
-		p.lex.Next()
+		operator := p.lex.Next()
 
 		right, err := p.parseBinary(precedence + 1)
 		if err != nil {
 			return nil, err
 		}
 
-		left = &binaryExpr{Op: op, Left: left, Right: right}
+		left = &binaryExpr{
+			sourcePosition: sourcePosition{Pos: operator.Pos},
+			Op:             operator.Value,
+			Left:           left,
+			Right:          right,
+		}
 	}
 }
 
 func (p *parser) parseUnary() (expr, error) {
-	if p.lex.Peek().Value == "!" {
-		p.lex.Next()
+	switch p.lex.Peek().Value {
+	case "!", "-":
+		operator := p.lex.Next()
 
 		value, err := p.parseUnary()
 		if err != nil {
 			return nil, err
 		}
 
-		return &unaryExpr{Op: "!", Value: value}, nil
+		return &unaryExpr{
+			sourcePosition: sourcePosition{Pos: operator.Pos},
+			Op:             operator.Value,
+			Value:          value,
+		}, nil
 	}
 
 	return p.parsePostfix()
@@ -579,7 +715,7 @@ func (p *parser) parsePostfix() (expr, error) {
 	for {
 		switch p.lex.Peek().Value {
 		case "(":
-			p.lex.Next()
+			token := p.lex.Next()
 
 			var args []expr
 
@@ -604,13 +740,17 @@ func (p *parser) parsePostfix() (expr, error) {
 				}
 			}
 
-			if err := p.expect(")"); err != nil {
+			if err = p.expect(")"); err != nil {
 				return nil, err
 			}
 
-			current = &callExpr{Callee: current, Args: args}
+			current = &callExpr{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Callee:         current,
+				Args:           args,
+			}
 		case "[":
-			p.lex.Next()
+			token := p.lex.Next()
 
 			index, err := p.parseExpr()
 			if err != nil {
@@ -621,16 +761,24 @@ func (p *parser) parsePostfix() (expr, error) {
 				return nil, err
 			}
 
-			current = &indexExpr{Target: current, Index: index}
+			current = &indexExpr{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Target:         current,
+				Index:          index,
+			}
 		case ".":
-			p.lex.Next()
+			token := p.lex.Next()
 
 			field := p.lex.Next()
 			if field.Type != identToken {
 				return nil, fmt.Errorf("%s: expected identifier", field.Pos)
 			}
 
-			current = &fieldExpr{Target: current, Name: field.Value}
+			current = &fieldExpr{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Target:         current,
+				Name:           field.Value,
+			}
 		default:
 			return current, nil
 		}
@@ -642,24 +790,49 @@ func (p *parser) parsePrimary() (expr, error) {
 
 	switch token.Type {
 	case numberToken:
-		return &literalExpr{Kind: literalNumber, Value: token.Value}, nil
+		return &literalExpr{
+			sourcePosition: sourcePosition{Pos: token.Pos},
+			Kind:           literalNumber,
+			Value:          token.Value,
+		}, nil
 	case stringToken:
 		value, err := strconv.Unquote(token.Value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", token.Pos, err)
 		}
 
-		return &literalExpr{Kind: literalString, Value: value}, nil
+		return &literalExpr{
+			sourcePosition: sourcePosition{Pos: token.Pos},
+			Kind:           literalString,
+			Value:          value,
+		}, nil
 	case identToken:
 		switch token.Value {
 		case "null":
-			return &literalExpr{Kind: literalNull}, nil
+			return &literalExpr{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Kind:           literalNull,
+			}, nil
 		case "true", "false":
-			return &literalExpr{Kind: literalBool, Value: token.Value}, nil
+			return &literalExpr{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Kind:           literalBool,
+				Value:          token.Value,
+			}, nil
 		case "func":
-			return p.parseFunc()
+			value, err := p.parseFunc()
+			if err != nil {
+				return nil, err
+			}
+
+			value.Pos = token.Pos
+
+			return value, nil
 		default:
-			return &identExpr{Name: token.Value}, nil
+			return &identExpr{
+				sourcePosition: sourcePosition{Pos: token.Pos},
+				Name:           token.Value,
+			}, nil
 		}
 	}
 
@@ -670,15 +843,29 @@ func (p *parser) parsePrimary() (expr, error) {
 			return nil, err
 		}
 
-		if err := p.expect(")"); err != nil {
+		if err = p.expect(")"); err != nil {
 			return nil, err
 		}
 
 		return value, nil
 	case "[":
-		return p.parseArray()
+		value, err := p.parseArray()
+		if err != nil {
+			return nil, err
+		}
+
+		value.Pos = token.Pos
+
+		return value, nil
 	case "{":
-		return p.parseMap()
+		value, err := p.parseMap()
+		if err != nil {
+			return nil, err
+		}
+
+		value.Pos = token.Pos
+
+		return value, nil
 	}
 
 	return nil, fmt.Errorf("%s: unexpected token %q", token.Pos, token.Value)
@@ -796,7 +983,7 @@ var languageLexer = lexer.MustSimple([]lexer.SimpleRule{
 	{Name: "String", Pattern: `"(\\"|[^"\n])*"` + "|`[^`]*`"},
 	{Name: "Number", Pattern: `\d+(\.\d+)?`},
 	{Name: "Ident", Pattern: `[A-Za-z_][A-Za-z0-9_]*`},
-	{Name: "Punct", Pattern: `==|!=|&&|\|\||[!+()\[\]{},;:.=]`},
+	{Name: "Punct", Pattern: `==|!=|<=|>=|&&|\|\||\+\+|--|\+=|-=|\*=|/=|%=|[!+\-*/%<>=()\[\]{},;:.]`},
 	{Name: "whitespace", Pattern: `\s+`},
 })
 

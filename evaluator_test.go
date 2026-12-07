@@ -35,7 +35,7 @@ func (o *evaluatorObject) Set(name string, value any) error {
 	case "Items":
 		items, ok := value.(*Array)
 		if !ok {
-			return fmt.Errorf("Items must be an array, got %T", value)
+			return fmt.Errorf("items must be an array, got %T", value)
 		}
 
 		o.Items = items
@@ -70,6 +70,7 @@ type evaluatorHost struct {
 	callbacks []Callable
 	object    *evaluatorObject
 	failure   error
+	count     int64
 }
 
 func newEvaluatorHost() *evaluatorHost {
@@ -100,6 +101,12 @@ func (h *evaluatorHost) Lookup(name string) (any, bool) {
 	case "Pair":
 		return HostFunc(func(args ...any) ([]any, error) {
 			return []any{int64(1), int64(2)}, nil
+		}), true
+	case "Counter":
+		return HostFunc(func(args ...any) ([]any, error) {
+			h.count++
+
+			return []any{h.count}, nil
 		}), true
 	case "Object":
 		return HostFunc(func(args ...any) ([]any, error) {
@@ -274,6 +281,235 @@ missingValue = {"a": 1}["missing"];
 	}
 }
 
+func TestConfigureArithmetic(t *testing.T) {
+	ev, err := evaluateSource(t, `
+addition = 7 + 3;
+subtraction = 7 - 3;
+multiplication = 7 * 3;
+division = 7 / 3;
+negativeDivision = -7 / 3;
+remainder = 7 % 3;
+negativeRemainder = -7 % 3;
+mixed = 7 + 0.5;
+floatSubtraction = 7 - 0.5;
+floatMultiplication = 1.5 * 2;
+floatDivision = 7 / 2.0;
+unary = -5;
+floatUnary = -1.5;
+doubleUnary = - -5;
+precedence = 1 + 2 * 3;
+parentheses = (1 + 2) * 3;
+less = 1 < 2;
+lessEqual = 2 <= 2;
+greater = 3 > 2;
+greaterEqual = 3 >= 3;
+mixedComparison = 1 < 1.5;
+lessEqualMixed = 1 <= 1.5;
+greaterMixed = 1.5 > 1;
+greaterEqualMixed = 1 >= 1.0;
+comparisonPrecedence = 1 + 2 < 4;
+logicalPrecedence = 1 < 2 && 3 > 2;
+nullEquality = null == null;
+floatEquality = 1.0 == 1;
+floatFloatEquality = 1.0 == 1.0;
+andShortCircuit = false && (1 / 0 == 0);
+orShortCircuit = true || (1 / 0 == 0);
+andFallthrough = true && true;
+orFallthrough = false || true;
+`, newEvaluatorHost())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		want any
+	}{
+		{name: "addition", want: int64(10)},
+		{name: "subtraction", want: int64(4)},
+		{name: "multiplication", want: int64(21)},
+		{name: "division", want: int64(2)},
+		{name: "negativeDivision", want: int64(-2)},
+		{name: "remainder", want: int64(1)},
+		{name: "negativeRemainder", want: int64(-1)},
+		{name: "mixed", want: float64(7.5)},
+		{name: "floatSubtraction", want: float64(6.5)},
+		{name: "floatMultiplication", want: float64(3)},
+		{name: "floatDivision", want: float64(3.5)},
+		{name: "unary", want: int64(-5)},
+		{name: "floatUnary", want: float64(-1.5)},
+		{name: "doubleUnary", want: int64(5)},
+		{name: "precedence", want: int64(7)},
+		{name: "parentheses", want: int64(9)},
+		{name: "less", want: true},
+		{name: "lessEqual", want: true},
+		{name: "greater", want: true},
+		{name: "greaterEqual", want: true},
+		{name: "mixedComparison", want: true},
+		{name: "lessEqualMixed", want: true},
+		{name: "greaterMixed", want: true},
+		{name: "greaterEqualMixed", want: true},
+		{name: "comparisonPrecedence", want: true},
+		{name: "logicalPrecedence", want: true},
+		{name: "nullEquality", want: true},
+		{name: "floatEquality", want: true},
+		{name: "floatFloatEquality", want: true},
+		{name: "andShortCircuit", want: false},
+		{name: "orShortCircuit", want: true},
+		{name: "andFallthrough", want: true},
+		{name: "orFallthrough", want: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if value := variable(t, ev, test.name); !reflect.DeepEqual(value, test.want) {
+				t.Fatalf("expected %#v, got %#v", test.want, value)
+			}
+		})
+	}
+}
+
+func TestConfigureCompoundAssignment(t *testing.T) {
+	host := newEvaluatorHost()
+
+	ev, err := evaluateSource(t, `
+test = module("test");
+object = test.Object();
+add = 1;
+add += 2;
+subtract = 5;
+subtract -= 2;
+multiply = 3;
+multiply *= 4;
+divide = 7;
+divide /= 2;
+remainder = 7;
+remainder %= 4;
+text = "a";
+text += "b";
+items = [10, 20, 30];
+index = test.Counter();
+items[index] += 5;
+items[test.Counter()]++;
+mapping = {"key": 1};
+mapping["key"] += 2;
+object.Value = 1;
+object.Value += 4;
+object.Value++;
+object.Items[0] += 5;
+increment = 1;
+increment++;
+decrement = 3;
+decrement--;
+floatProduct = 1.5;
+floatProduct *= 2;
+floatIncrement = 1.5;
+floatIncrement++;
+`, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		want any
+	}{
+		{name: "add", want: int64(3)},
+		{name: "subtract", want: int64(3)},
+		{name: "multiply", want: int64(12)},
+		{name: "divide", want: int64(3)},
+		{name: "remainder", want: int64(3)},
+		{name: "text", want: "ab"},
+		{name: "increment", want: int64(2)},
+		{name: "decrement", want: int64(2)},
+		{name: "floatProduct", want: float64(3)},
+		{name: "floatIncrement", want: float64(2.5)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if value := variable(t, ev, test.name); !reflect.DeepEqual(value, test.want) {
+				t.Fatalf("expected %#v, got %#v", test.want, value)
+			}
+		})
+	}
+
+	if host.count != 2 {
+		t.Fatalf("expected each target index to be evaluated once, got %d", host.count)
+	}
+
+	mapping := variable(t, ev, "mapping").(*Map)
+	if mapped := mapping.Get("key"); mapped != int64(3) {
+		t.Fatalf("expected mapping[key] = 3, got %#v", mapped)
+	}
+
+	items := variable(t, ev, "items").(*Array)
+
+	first, err := items.Get(0)
+	if err != nil || first != int64(10) {
+		t.Fatalf("expected items[0] = 10, got %#v (%v)", first, err)
+	}
+
+	second, err := items.Get(1)
+	if err != nil || second != int64(25) {
+		t.Fatalf("expected items[1] = 25, got %#v (%v)", second, err)
+	}
+
+	third, err := items.Get(2)
+	if err != nil || third != int64(31) {
+		t.Fatalf("expected items[2] = 31, got %#v (%v)", third, err)
+	}
+
+	if host.object.Value != int64(6) {
+		t.Fatalf("expected object value 6, got %#v", host.object.Value)
+	}
+
+	objectItem, err := host.object.Items.Get(0)
+	if err != nil || objectItem != int64(5) {
+		t.Fatalf("expected object.Items[0] = 5, got %#v (%v)", objectItem, err)
+	}
+}
+
+func TestClosureCompoundAssignment(t *testing.T) {
+	host := newEvaluatorHost()
+
+	configureSource(t, `
+counter = 1;
+items = [1];
+test = module("test");
+test.Register(func() {
+    counter += 2;
+    counter++;
+    local = [1];
+    local[0]++;
+    test.Record(counter, local[0]);
+});
+test.Register(func() {
+    items[0] += 1;
+});
+`, host)
+
+	closure := closureAt(t, host, 0)
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := closure.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []any{int64(4), int64(2), int64(4), int64(2)}
+	if !reflect.DeepEqual(host.recorded, want) {
+		t.Fatalf("expected %#v, got %#v", want, host.recorded)
+	}
+
+	frozen := closureAt(t, host, 1)
+	if _, err := frozen.Call(); err == nil || !strings.Contains(err.Error(), "array is frozen") {
+		t.Fatalf("expected frozen array error, got %v", err)
+	}
+}
+
 func TestConfigureImportsExecuteBeforeImporter(t *testing.T) {
 	host := newEvaluatorHost()
 
@@ -417,6 +653,12 @@ if [] {
 } else {
     truthyBranch = 2;
 }
+
+bumped = 0;
+for index, value in [1, 2] {
+    index++;
+    bumped += index;
+}
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -433,6 +675,7 @@ if [] {
 		{name: "filtered", want: 4},
 		{name: "branch", want: 2},
 		{name: "truthyBranch", want: 2},
+		{name: "bumped", want: 3},
 	}
 
 	for _, test := range tests {
@@ -750,6 +993,16 @@ func TestConfigureErrors(t *testing.T) {
 			want:   "array index must be an integer",
 		},
 		{
+			name:   "fractional array write index",
+			source: `items = [1]; items[0.5] = 2;`,
+			want:   "array index must be an integer",
+		},
+		{
+			name:   "non-string map write key",
+			source: `mapping = {}; mapping[1] = 2;`,
+			want:   "map key must be a string",
+		},
+		{
 			name:   "non-number array index",
 			source: `value = [1]["0"];`,
 			want:   "array index must be a number",
@@ -775,6 +1028,21 @@ func TestConfigureErrors(t *testing.T) {
 			want:   `cannot assign member "Field" on int64`,
 		},
 		{
+			name:   "assign index on scalar",
+			source: `value = 1; value[0] = 2;`,
+			want:   "cannot assign to index of int64",
+		},
+		{
+			name:   "index on scalar",
+			source: `value = 1[0];`,
+			want:   "cannot index int64",
+		},
+		{
+			name:   "compound index on scalar",
+			source: `value = 1; value[0] += 2;`,
+			want:   "cannot index int64",
+		},
+		{
 			name:   "iterate scalar",
 			source: `for item in 1 {}`,
 			want:   "cannot iterate over int64",
@@ -788,6 +1056,141 @@ func TestConfigureErrors(t *testing.T) {
 			name:   "add collections",
 			source: `value = [] + [];`,
 			want:   "cannot add *particle.Array and *particle.Array",
+		},
+		{
+			name:   "integer division by zero",
+			source: `value = 1 / 0;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "float division by zero",
+			source: `value = 1.0 / 0;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "remainder by zero",
+			source: `value = 1 % 0;`,
+			want:   "remainder by zero",
+		},
+		{
+			name:   "fractional remainder",
+			source: `value = 1.5 % 1;`,
+			want:   "remainder requires integer operands",
+		},
+		{
+			name:   "subtract mixed types",
+			source: `value = 1 - "a";`,
+			want:   `cannot apply "-" to int64 and string`,
+		},
+		{
+			name:   "multiply collections",
+			source: `value = [] * 2;`,
+			want:   `cannot apply "*" to *particle.Array and int64`,
+		},
+		{
+			name:   "compare non-numbers",
+			source: `value = "a" < "b";`,
+			want:   "cannot compare string and string",
+		},
+		{
+			name:   "negate string",
+			source: `value = -"a";`,
+			want:   "cannot negate string",
+		},
+		{
+			name:   "string plus number",
+			source: `value = "a" + 1;`,
+			want:   "cannot add string and int64",
+		},
+		{
+			name:   "string subtraction",
+			source: `value = "a" - "b";`,
+			want:   `cannot apply "-" to string and string`,
+		},
+		{
+			name:   "compound add type error",
+			source: `value = 1; value += "a";`,
+			want:   "cannot add int64 and string",
+		},
+		{
+			name:   "compound division by zero",
+			source: `value = 1; value /= 0;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "compound remainder by zero",
+			source: `value = 1; value %= 0;`,
+			want:   "remainder by zero",
+		},
+		{
+			name:   "compound index out of range",
+			source: `items = [1]; items[5] += 1;`,
+			want:   "out of range",
+		},
+		{
+			name:   "compound index type error",
+			source: `items = [1]; items[0] += "a";`,
+			want:   "cannot add int64 and string",
+		},
+		{
+			name:   "compound missing map key",
+			source: `mapping = {}; mapping["key"] += 1;`,
+			want:   "cannot add <nil> and int64",
+		},
+		{
+			name:   "compound missing field",
+			source: `test = module("test"); object = test.Object(); object.Missing += 1;`,
+			want:   `member "Missing" is not defined`,
+		},
+		{
+			name:   "compound field type error",
+			source: `test = module("test"); object = test.Object(); object.Value = 1; object.Value += "a";`,
+			want:   "cannot add int64 and string",
+		},
+		{
+			name:   "compound index evaluation error",
+			source: `items = [1]; items[1 / 0] += 1;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "compound intermediate member error",
+			source: `test = module("test"); object = test.Object(); object.Missing.Field = 1;`,
+			want:   `member "Missing" is not defined`,
+		},
+		{
+			name:   "increment type error",
+			source: `value = "a"; value++;`,
+			want:   "cannot add string and int64",
+		},
+		{
+			name:   "logical and left error",
+			source: `value = (1 / 0) && true;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "logical and right error",
+			source: `value = true && (1 / 0);`,
+			want:   "division by zero",
+		},
+		{
+			name:   "logical or left error",
+			source: `value = (1 / 0) || true;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "logical or right error",
+			source: `value = false || (1 / 0);`,
+			want:   "division by zero",
+		},
+		{
+			name:   "addition left error",
+			source: `value = (1 / 0) + 1;`,
+			want:   "division by zero",
+		},
+		{
+			name:   "addition right error",
+			source: `value = 1 + (1 / 0);`,
+			want:   "division by zero",
 		},
 		{
 			name: "unassigned imported name",
@@ -1148,6 +1551,50 @@ Values = [1];
 
 	if !reflect.DeepEqual(host.recorded, []any{int64(1)}) {
 		t.Fatalf("expected captured import value, got %#v", host.recorded)
+	}
+}
+
+func TestClosureNestedCapturesImportedMember(t *testing.T) {
+	host := newEvaluatorHost()
+
+	fSys := fstest.MapFS{
+		"main.ptc": &fstest.MapFile{Data: []byte(`
+import "./lib.ptc" as lib;
+
+test = module("test");
+test.Register(func() {
+    test.Register(func() { test.Record(lib.Values[0]); });
+});
+`)},
+		"lib.ptc": &fstest.MapFile{Data: []byte(`
+Values = [1];
+`)},
+	}
+
+	program, err := compileTestProgram(t, fSys, "main.ptc", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = program.Configure(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = closureAt(t, host, 0).Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	inner := closureAt(t, host, 1)
+	if _, ok := inner.imports["lib"]["Values"].(*Array); !ok {
+		t.Fatalf("expected nested captured import member, got %#v", inner.imports)
+	}
+
+	if _, err = inner.Call(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(host.recorded, []any{int64(1)}) {
+		t.Fatalf("expected nested captured import value, got %#v", host.recorded)
 	}
 }
 

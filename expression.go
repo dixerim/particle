@@ -15,7 +15,7 @@ func (ev *evaluator) value(scope *fileScope, node expr) (any, error) {
 	}
 
 	if len(values) != 1 {
-		return nil, fmt.Errorf("expected one value, got %d", len(values))
+		return nil, diagnose(node.position(), fmt.Errorf("expected one value, got %d", len(values)))
 	}
 
 	return values[0], nil
@@ -51,6 +51,15 @@ func (ev *evaluator) literal(node *literalExpr) (any, error) {
 }
 
 func (ev *evaluator) expr(scope *fileScope, node expr) ([]any, error) {
+	values, err := ev.eval(scope, node)
+	if err != nil {
+		return nil, diagnose(node.position(), err)
+	}
+
+	return values, nil
+}
+
+func (ev *evaluator) eval(scope *fileScope, node expr) ([]any, error) {
 	switch n := node.(type) {
 	case *literalExpr:
 		value, err := ev.literal(n)
@@ -72,7 +81,18 @@ func (ev *evaluator) expr(scope *fileScope, node expr) ([]any, error) {
 			return nil, err
 		}
 
-		return []any{!truthy(value)}, nil
+		if n.Op == "!" {
+			return []any{!truthy(value)}, nil
+		}
+
+		switch v := value.(type) {
+		case int64:
+			return []any{-v}, nil
+		case float64:
+			return []any{-v}, nil
+		default:
+			return nil, fmt.Errorf("cannot negate %T", v)
+		}
 	case *binaryExpr:
 		return ev.binaryExpr(scope, n)
 	case *callExpr:
@@ -171,7 +191,6 @@ func (ev *evaluator) closure(scope *fileScope, node *funcExpr) ([]any, error) {
 
 	closure := &Closure{
 		program:  ev.program,
-		file:     scope.name,
 		node:     node,
 		captured: captured,
 		imports:  imported,
@@ -238,40 +257,137 @@ func (ev *evaluator) binaryExpr(scope *fileScope, node *binaryExpr) ([]any, erro
 
 func (ev *evaluator) binary(operator string, left, right any) (any, error) {
 	switch operator {
-	case "+":
-		return ev.add(left, right)
+	case "+", "-", "*", "/", "%":
+		return ev.arithmetic(operator, left, right)
 	case "==":
 		return ev.equal(left, right), nil
 	case "!=":
 		return !ev.equal(left, right), nil
+	case "<", "<=", ">", ">=":
+		return ev.compare(operator, left, right)
 	default:
 		return nil, fmt.Errorf("unsupported operator %q", operator)
 	}
 }
 
-func (ev *evaluator) add(left, right any) (any, error) {
-	switch l := left.(type) {
+func (ev *evaluator) numeric(value any) (float64, bool) {
+	switch v := value.(type) {
 	case int64:
-		switch r := right.(type) {
-		case int64:
-			return l + r, nil
-		case float64:
-			return float64(l) + r, nil
-		}
+		return float64(v), true
 	case float64:
-		switch r := right.(type) {
-		case int64:
-			return l + float64(r), nil
-		case float64:
-			return l + r, nil
-		}
-	case string:
-		if r, ok := right.(string); ok {
+		return v, true
+	default:
+		return 0, false
+	}
+}
+
+func (ev *evaluator) arithmetic(operator string, left, right any) (any, error) {
+	if operator == "+" {
+		if l, ok := left.(string); ok {
+			r, ok := right.(string)
+			if !ok {
+				return nil, fmt.Errorf("cannot add %T and %T", left, right)
+			}
+
 			return l + r, nil
 		}
 	}
 
-	return nil, fmt.Errorf("cannot add %T and %T", left, right)
+	leftInteger, leftIsInteger := left.(int64)
+	rightInteger, rightIsInteger := right.(int64)
+
+	if leftIsInteger && rightIsInteger {
+		switch operator {
+		case "+":
+			return leftInteger + rightInteger, nil
+		case "-":
+			return leftInteger - rightInteger, nil
+		case "*":
+			return leftInteger * rightInteger, nil
+		case "/":
+			if rightInteger == 0 {
+				return nil, fmt.Errorf("division by zero")
+			}
+
+			return leftInteger / rightInteger, nil
+		case "%":
+			if rightInteger == 0 {
+				return nil, fmt.Errorf("remainder by zero")
+			}
+
+			return leftInteger % rightInteger, nil
+		}
+
+		return nil, fmt.Errorf("unsupported operator %q", operator)
+	}
+
+	leftFloat, leftIsNumber := ev.numeric(left)
+	rightFloat, rightIsNumber := ev.numeric(right)
+
+	if !leftIsNumber || !rightIsNumber {
+		if operator == "+" {
+			return nil, fmt.Errorf("cannot add %T and %T", left, right)
+		}
+
+		return nil, fmt.Errorf("cannot apply %q to %T and %T", operator, left, right)
+	}
+
+	switch operator {
+	case "+":
+		return leftFloat + rightFloat, nil
+	case "-":
+		return leftFloat - rightFloat, nil
+	case "*":
+		return leftFloat * rightFloat, nil
+	case "/":
+		if rightFloat == 0 {
+			return nil, fmt.Errorf("division by zero")
+		}
+
+		return leftFloat / rightFloat, nil
+	case "%":
+		return nil, fmt.Errorf("remainder requires integer operands")
+	}
+
+	return nil, fmt.Errorf("unsupported operator %q", operator)
+}
+
+func (ev *evaluator) compare(operator string, left, right any) (any, error) {
+	leftInteger, leftIsInteger := left.(int64)
+	rightInteger, rightIsInteger := right.(int64)
+
+	if leftIsInteger && rightIsInteger {
+		switch operator {
+		case "<":
+			return leftInteger < rightInteger, nil
+		case "<=":
+			return leftInteger <= rightInteger, nil
+		case ">":
+			return leftInteger > rightInteger, nil
+		case ">=":
+			return leftInteger >= rightInteger, nil
+		}
+	}
+
+	leftFloat, leftIsNumber := ev.numeric(left)
+	rightFloat, rightIsNumber := ev.numeric(right)
+
+	if !leftIsNumber || !rightIsNumber {
+		return nil, fmt.Errorf("cannot compare %T and %T", left, right)
+	}
+
+	switch operator {
+	case "<":
+		return leftFloat < rightFloat, nil
+	case "<=":
+		return leftFloat <= rightFloat, nil
+	case ">":
+		return leftFloat > rightFloat, nil
+	case ">=":
+		return leftFloat >= rightFloat, nil
+	}
+
+	return nil, fmt.Errorf("unsupported operator %q", operator)
 }
 
 func (ev *evaluator) equal(left, right any) bool {

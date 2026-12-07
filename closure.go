@@ -8,7 +8,6 @@ import (
 // Closure is a Particle callback with its captured environment.
 type Closure struct {
 	program  *Program
-	file     string
 	node     *funcExpr
 	captured map[string]any
 	imports  map[string]map[string]any
@@ -28,7 +27,7 @@ func (c *Closure) freeze() {
 
 func (c *Closure) Call(args ...any) ([]any, error) {
 	if len(args) != len(c.node.Params) {
-		return nil, fmt.Errorf("callback expects %d arguments, got %d", len(c.node.Params), len(args))
+		return nil, fmt.Errorf("%s: callback expects %d arguments, got %d", c.node.Pos, len(c.node.Params), len(args))
 	}
 
 	vars := make(map[string]any, len(args))
@@ -37,7 +36,6 @@ func (c *Closure) Call(args ...any) ([]any, error) {
 	}
 
 	scope := &fileScope{
-		name:            c.file,
 		vars:            vars,
 		captured:        c.captured,
 		capturedImports: c.imports,
@@ -54,14 +52,14 @@ func (c *Closure) Call(args ...any) ([]any, error) {
 
 		failure, ok := signal.value.(error)
 		if !ok {
-			return nil, fmt.Errorf("%s: return expects an error or null, got %T", signal.file, signal.value)
+			return nil, fmt.Errorf("%s: return expects an error or null, got %T", signal.pos, signal.value)
 		}
 
-		return nil, fmt.Errorf("%s: %w", signal.file, failure)
+		return nil, fmt.Errorf("%s: %w", signal.pos, failure)
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", c.file, err)
+		return nil, diagnose(c.node.Pos, err)
 	}
 
 	return nil, nil

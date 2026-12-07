@@ -41,6 +41,10 @@ func (d *declarationSet) collectBlock(body []*stmt, bound map[string]bool) {
 
 			d.collectBlock(s.For.Body, nested)
 		case s.Assign != nil:
+			if s.Assign.Op != "=" {
+				continue
+			}
+
 			for _, lvalue := range s.Assign.Targets {
 				if len(lvalue.Ops) != 0 || bound[lvalue.Root] {
 					continue

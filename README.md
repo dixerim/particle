@@ -19,10 +19,6 @@ concurrently from many goroutines without a global VM lock. Mutable runtime
 state belongs to modules, which own their synchronization. Concurrency, process
 lifetime, and scheduling are host concerns, not language concerns.
 
-> **Status:** experimental. This document is the language reference and a design
-> draft. Items marked _Provisional_ are current working choices that may still
-> change.
-
 See [`testdata/e2e/main.ptc`](testdata/e2e/main.ptc) for the complete
 end-to-end configuration fixture. See [`example/http`](example/http) for a
 runnable HTTP message service configured by Particle, and
@@ -43,6 +39,7 @@ routes when the script changes.
 - [Imports and visibility](#imports-and-visibility)
 - [Access](#access)
 - [Errors](#errors)
+- [Diagnostics](#diagnostics)
 - [Execution model](#execution-model)
 - [Native modules](#native-modules)
 - [Grammar](#grammar)
@@ -96,13 +93,20 @@ handler = func(request, response) {
 };
 ```
 
+Postfix increment and decrement are statements as well:
+
+```ptc
+attempts++;
+remaining--;
+```
+
 ## Values
 
 | Type          | Examples                            | Notes                                      |
 |---------------|-------------------------------------|--------------------------------------------|
 | `null`        | `null`                              | absence of a value; falsey                 |
 | `bool`        | `true`, `false`                     |                                            |
-| number        | `0`, `42`, `3.14`                   | _Provisional:_ decimal integers and floats |
+| number        | `0`, `42`, `3.14`                   | decimal integers and floats |
 | string        | `"hello"`                           | UTF-8; escaped or raw                      |
 | array         | `[1, 2, 3]`                         | ordered; mutable or frozen                 |
 | map           | `{"a": 1, "b": 2}`                  | key/value; mutable or frozen               |
@@ -110,7 +114,7 @@ handler = func(request, response) {
 | error         | returned by fallible module methods | truthy when non-`null`                     |
 | native object | `mysql.LegacyDB`, `httpServer`      | returned by native modules                 |
 
-_Provisional:_ arrays, maps, and native objects use reference semantics.
+Arrays, maps, and native objects use reference semantics.
 Assigning an array or map copies the reference, not the contents. Scalars are
 immutable.
 
@@ -213,21 +217,33 @@ evaluate to `false`, but are not equal to each other.
 
 The operator set is intentionally small:
 
-| Precedence  | Operators       | Notes                                    |
-|-------------|-----------------|------------------------------------------|
-| 1 (highest) | `()`, `[]`, `.` | call, index, field/method                |
-| 2           | `!`             | logical not                              |
-| 3           | `+`             | numeric addition or string concatenation |
-| 4           | `==`, `!=`      | strict; different types are not equal    |
-| 5           | `&&`            | short-circuit                            |
-| 6 (lowest)  | `\|\|`          | short-circuit                            |
+| Precedence  | Operators            | Notes                                          |
+|-------------|----------------------|------------------------------------------------|
+| 1 (highest) | `()`, `[]`, `.`      | call, index, field/method                      |
+| 2           | `!`, unary `-`       | logical not, numeric negation                  |
+| 3           | `*`, `/`, `%`        | numeric multiply, divide, integer remainder    |
+| 4           | `+`, `-`             | numeric addition or string concatenation; subtraction |
+| 5           | `<`, `<=`, `>`, `>=` | numeric ordering                               |
+| 6           | `==`, `!=`           | strict; different types are not equal          |
+| 7           | `&&`                 | short-circuit                                  |
+| 8 (lowest)  | `\|\|`               | short-circuit                                  |
 
 Parentheses group expressions. `+` requires both operands to be numbers or both
-to be strings; mixed types are an error.
+to be strings; mixed types are an error. `-`, `*`, `/`, and `%` require numbers,
+and ordering comparisons require numbers; other operand types are evaluation
+errors.
+
+`int64` and `float64` operands may be mixed. Integer arithmetic produces an
+`int64`; if either operand is a `float64`, the result is a `float64`. Integer
+division truncates toward zero, while mixed or floating-point division produces
+a floating-point result. Division and integer remainder by zero are evaluation
+errors. `%` requires integer operands.
 
 Assignment is a statement, not an expression, so `a = b = c;` is not valid.
-Compound assignment (`+=`, `-=`, ...), `++`/`--`, arithmetic other than `+`, and
-ordering comparisons (`<`, `<=`, `>`, `>=`) are not defined.
+Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) and postfix `++`/`--` are also
+statements, not expressions. A compound assignment has exactly one target; `+=`
+follows `+` semantics, so it also concatenates strings. The target of a compound
+assignment or increment/decrement is evaluated once.
 
 ## Variables and assignment
 
@@ -253,7 +269,8 @@ response.Status = http.BadRequest;
 The left-hand side must start with an identifier and may continue with any
 chain of indexes and fields: `x`, `arr[i]`, `map["key"]`, `obj.Field`,
 `obj.Field[i].name`. Calls, literals, and arbitrary expressions are not valid
-assignment targets. Only `=` is supported; compound assignment is not defined.
+assignment targets. Compound assignment and postfix `++`/`--` reuse the same
+target rules and require the target to be defined before use.
 
 `map[key] = value` inserts a new key or updates an existing one. `array[i] =
 value` requires an existing index; out-of-range assignment is an error.
@@ -413,8 +430,8 @@ their internal state.
 Shared mutable state must live in a module, not in captured configuration.
 Modules must not mutate captured language collections.
 
-_Provisional:_ arguments are passed by value for scalars and by reference for
-arrays, maps, and native objects.
+Arguments are passed by value for scalars and by reference for arrays, maps,
+and native objects.
 
 ## Arrays and maps
 
@@ -496,7 +513,7 @@ Each `.ptc` file is a source file namespace. Import paths are resolved relative
 to the importing file, must start with `./` or `../`, must end with `.ptc`, and
 must not escape the filesystem root. Missing imports are compile-time errors.
 
-_Provisional:_ import statements must appear before other statements in a file.
+Import statements must appear before other statements in a file.
 
 Visibility follows Go: a top-level identifier starting with an uppercase letter
 is public and can be reached read-only through the namespace; one starting with
@@ -513,7 +530,7 @@ Callback parameters are local to their execution unit and are not exported. Map
 keys and decoded JSON fields are not identifiers, so the visibility rule does
 not apply to them.
 
-_Provisional:_ an import alias is a namespace, not a first-class value. It can
+An import alias is a namespace, not a first-class value. It can
 only be used as `ns.Name`, is immutable and read-only, and cannot be assigned
 to. Aliases are unique within a file and cannot be shadowed by a local name.
 `Name` must be a public top-level declaration of the imported file; private and
@@ -523,7 +540,7 @@ A source file is parsed together with the importing file. Its top-level code
 becomes part of the script's execution units, and its public names become
 available through the namespace.
 
-_Provisional:_ import cycles are a compile-time error.
+Import cycles are a compile-time error.
 
 ## Access
 
@@ -569,8 +586,28 @@ check. `if !err` means success.
 Errors may be ignored; there is no compiler warning for an unchecked error.
 There is no `try`/`catch`.
 
-_Provisional:_ errors are native values and can be passed to `log.Error` and
-formatted like other values.
+Errors are native values and can be passed to `log.Error` and formatted like
+other values.
+
+## Diagnostics
+
+Lexer, parser, validation, resolution, and runtime errors are reported as
+`file:line:column: message`:
+
+```text
+config/main.ptc:12:9: undefined name "gateway"
+config/main.ptc:14:7: cannot add int64 and string
+```
+
+Import chains include the importer position and the imported location:
+
+```text
+main.ptc:1:1: import "./postgres.ptc": postgres.ptc:4:12: module "postgres" is not registered
+```
+
+Callback errors use the position in the file where the callback was defined.
+The original error chain is preserved, so `errors.Is` and `errors.AsType` still
+find wrapped host errors.
 
 ## Execution model
 
@@ -668,13 +705,19 @@ array or map and interprets it; Particle does not spread arguments implicitly.
 Host modules that serialize values, such as `response.Json`, must handle `error`
 values.
 
+Module methods are host code. Particle does not recover panics: a panic in a
+module method is a bug in the embedding application and is not converted into a
+script error. Modules must validate the arguments they receive. With
+`HostFunc`, a returned `error` becomes a Particle error value; a non-nil error
+returned by `Callable.Call` aborts evaluation.
+
 Maps are Go maps exposed by modules. A lookup uses Go's comma-ok form: a missing
 key becomes Particle `null`. A present key with a Go `nil` value also becomes
 `null`.
 
 ## Grammar
 
-_Provisional_ EBNF:
+EBNF:
 
 ```ebnf
 script       = { statement } ;
@@ -685,6 +728,7 @@ statement    = importStmt
              | breakStmt
              | continueStmt
              | assignment
+             | incDecStmt
              | exprStmt ;
 
 importStmt   = "import" string "as" ident ";" ;
@@ -694,7 +738,10 @@ returnStmt   = "return" [ expr ] ";" ;
 breakStmt    = "break" ";" ;
 continueStmt = "continue" ";" ;
 
-assignment   = target { "," target } "=" expr ";" ;
+assignment   = target { "," target } "=" expr ";"
+             | target assignOp expr ";" ;
+assignOp     = "+=" | "-=" | "*=" | "/=" | "%=" ;
+incDecStmt   = target ( "++" | "--" ) ";" ;
 target       = ident { "[" expr "]" | "." ident } ;
 exprStmt     = expr ";" ;
 
@@ -703,9 +750,11 @@ block        = "{" { statement } "}" ;
 expr         = logicalOr ;
 logicalOr    = logicalAnd { "||" logicalAnd } ;
 logicalAnd   = equality { "&&" equality } ;
-equality     = addition { ( "==" | "!=" ) addition } ;
-addition     = unary { "+" unary } ;
-unary        = "!" unary | postfix ;
+equality     = relational { ( "==" | "!=" ) relational } ;
+relational   = addition { ( "<" | "<=" | ">" | ">=" ) addition } ;
+addition     = multiplication { ( "+" | "-" ) multiplication } ;
+multiplication = unary { ( "*" | "/" | "%" ) unary } ;
+unary        = ( "!" | "-" ) unary | postfix ;
 postfix      = primary { "(" [ expr { "," expr } [ "," ] ] ")"
                        | "[" expr "]"
                        | "." ident } ;
@@ -731,5 +780,4 @@ is raw and may span lines. There is no interpolation.
 
 ## Open questions
 
-None at the moment. Items marked _Provisional_ are working choices that may
-still change.
+None at the moment.

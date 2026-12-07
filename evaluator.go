@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path"
 	"slices"
+
+	"github.com/alecthomas/participle/v2/lexer"
 )
 
 var (
@@ -13,7 +15,7 @@ var (
 )
 
 type returnSignal struct {
-	file  string
+	pos   lexer.Position
 	value any
 }
 
@@ -22,7 +24,6 @@ func (s returnSignal) Error() string {
 }
 
 type fileScope struct {
-	name            string
 	vars            map[string]any
 	captured        map[string]any
 	imports         map[string]*fileScope
@@ -114,7 +115,6 @@ func (ev *evaluator) file(name string) error {
 	}
 
 	scope := &fileScope{
-		name:    name,
 		vars:    make(map[string]any),
 		imports: make(map[string]*fileScope),
 	}
@@ -126,13 +126,17 @@ func (ev *evaluator) file(name string) error {
 		importedName := path.Join(path.Dir(name), imp.Path)
 
 		if err := ev.file(importedName); err != nil {
-			return fmt.Errorf("%s: import %q: %w", name, imp.Path, err)
+			return fmt.Errorf("%s: import %q: %w", imp.Pos, imp.Path, err)
 		}
 
 		scope.imports[imp.Alias] = ev.files[importedName]
 	}
 
 	if err := ev.block(scope, source.Body); err != nil {
+		if _, ok := errors.AsType[*diagnosticError](err); ok {
+			return err
+		}
+
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
@@ -145,7 +149,7 @@ func (ev *evaluator) file(name string) error {
 func (ev *evaluator) block(scope *fileScope, body []*stmt) error {
 	for _, node := range body {
 		if err := ev.stmt(scope, node); err != nil {
-			return err
+			return diagnose(node.Pos, err)
 		}
 	}
 
@@ -156,7 +160,7 @@ func (ev *evaluator) stmt(scope *fileScope, node *stmt) error {
 	switch {
 	case node.Return != nil:
 		if node.Return.Value == nil {
-			return returnSignal{file: scope.name}
+			return returnSignal{pos: node.Pos}
 		}
 
 		value, err := ev.value(scope, node.Return.Value)
@@ -166,9 +170,9 @@ func (ev *evaluator) stmt(scope *fileScope, node *stmt) error {
 
 		switch v := value.(type) {
 		case nil:
-			return returnSignal{file: scope.name}
+			return returnSignal{pos: node.Pos}
 		case error:
-			return returnSignal{file: scope.name, value: v}
+			return returnSignal{pos: node.Pos, value: v}
 		default:
 			return fmt.Errorf("return expects an error or null, got %T", value)
 		}
@@ -182,6 +186,8 @@ func (ev *evaluator) stmt(scope *fileScope, node *stmt) error {
 		return ev.forStmt(scope, node.For)
 	case node.Assign != nil:
 		return ev.assign(scope, node.Assign)
+	case node.IncDec != nil:
+		return ev.incDec(scope, node.IncDec)
 	case node.Expr != nil:
 		_, err := ev.expr(scope, node.Expr)
 
@@ -295,7 +301,7 @@ func (ev *evaluator) assign(scope *fileScope, node *assignStmt) error {
 	}
 
 	for i, lvalue := range node.Targets {
-		if err = ev.assignTarget(scope, lvalue, values[i]); err != nil {
+		if err = ev.assignTarget(scope, lvalue, node.Op, values[i]); err != nil {
 			return err
 		}
 	}
@@ -303,41 +309,91 @@ func (ev *evaluator) assign(scope *fileScope, node *assignStmt) error {
 	return nil
 }
 
-func (ev *evaluator) assignTarget(scope *fileScope, node *target, value any) error {
+func (ev *evaluator) assignTarget(scope *fileScope, node *target, operator string, value any) error {
 	if len(node.Ops) == 0 {
-		scope.assign(node.Root, value)
+		if operator == "=" {
+			scope.assign(node.Root, value)
+
+			return nil
+		}
+
+		current, ok := scope.lookup(node.Root)
+		if !ok {
+			return diagnose(node.Pos, fmt.Errorf("undefined name %q", node.Root))
+		}
+
+		result, err := ev.binary(operator, current, value)
+		if err != nil {
+			return diagnose(node.Pos, err)
+		}
+
+		scope.assign(node.Root, result)
 
 		return nil
 	}
 
 	base, ok := scope.lookup(node.Root)
 	if !ok {
-		return fmt.Errorf("undefined name %q", node.Root)
+		return diagnose(node.Pos, fmt.Errorf("undefined name %q", node.Root))
 	}
 
 	for i, op := range node.Ops {
-		if i == len(node.Ops)-1 {
-			if op.Index != nil {
-				index, err := ev.value(scope, op.Index)
-				if err != nil {
-					return err
-				}
-
-				return ev.writeIndex(base, index, value)
+		if i != len(node.Ops)-1 {
+			next, err := ev.step(scope, base, op)
+			if err != nil {
+				return diagnose(op.Pos, err)
 			}
 
-			return ev.writeMember(base, op.Field, value)
+			base = next
+
+			continue
 		}
 
-		next, err := ev.step(scope, base, op)
+		if op.Index != nil {
+			index, err := ev.value(scope, op.Index)
+			if err != nil {
+				return err
+			}
+
+			if operator == "=" {
+				return diagnose(op.Pos, ev.writeIndex(base, index, value))
+			}
+
+			current, err := ev.readIndex(base, index)
+			if err != nil {
+				return diagnose(op.Pos, err)
+			}
+
+			result, err := ev.binary(operator, current, value)
+			if err != nil {
+				return diagnose(op.Pos, err)
+			}
+
+			return diagnose(op.Pos, ev.writeIndex(base, index, result))
+		}
+
+		if operator == "=" {
+			return diagnose(op.Pos, ev.writeMember(base, op.Field, value))
+		}
+
+		current, err := ev.member(base, op.Field)
 		if err != nil {
-			return err
+			return diagnose(op.Pos, err)
 		}
 
-		base = next
+		result, err := ev.binary(operator, current, value)
+		if err != nil {
+			return diagnose(op.Pos, err)
+		}
+
+		return diagnose(op.Pos, ev.writeMember(base, op.Field, result))
 	}
 
 	return nil
+}
+
+func (ev *evaluator) incDec(scope *fileScope, node *incDecStmt) error {
+	return ev.assignTarget(scope, node.Target, "+", node.Delta)
 }
 
 func (ev *evaluator) freeze() {
@@ -361,10 +417,10 @@ func (p *Program) Configure() error {
 
 		failure, ok := signal.value.(error)
 		if !ok {
-			return fmt.Errorf("%s: return expects an error or null, got %T", signal.file, signal.value)
+			return fmt.Errorf("%s: return expects an error or null, got %T", signal.pos, signal.value)
 		}
 
-		return fmt.Errorf("%s: %w", signal.file, failure)
+		return fmt.Errorf("%s: %w", signal.pos, failure)
 	}
 
 	if err != nil {

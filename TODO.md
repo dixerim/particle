@@ -115,3 +115,73 @@
 - [x] update `example/http`
 - [x] update `example/hotreload`
 - [x] update README compiler snippets
+
+## Arithmetic and comparison operators
+
+- [x] lexer: `- * / % < <= > >= += -= *= /= %= ++ --`
+- [x] parser: conventional precedence, unary minus, compound assignment, postfix `++`/`--`
+- [x] evaluator: mixed `int64`/`float64` arithmetic, truncating division, zero checks
+- [x] comparisons: numeric ordering
+- [x] validation, resolution, and definite assignment for compound/increment/decrement
+- [x] regression tests and documentation
+
+## v1.0.0
+
+### Diagnostics
+
+- [x] source positions on statements and expressions in the AST
+- [x] runtime errors as `file:line:col: message`
+- [x] tests for compile-time and runtime diagnostic positions
+- [x] document the diagnostic format
+
+### Module boundary
+
+- [x] decision: do not recover module panics; a panic is a host application bug
+- [x] document the panic contract in README and in the `Module`/`HostFunc` docs
+- [ ] argument binding helpers that check arity and types and return errors
+- [ ] update `example/*` modules to validate arguments instead of indexing `args[0]`
+- [ ] tests for module argument errors and for the error-value vs hard-error split
+
+### Public API
+
+- [ ] callback cancellation: optional `ContextCallable` (preferred) or change `Callable`
+- [ ] pin the allowed `Value` set or introduce a defined value type
+- [ ] `Program.Configure` lifecycle: single use, repeat behavior, partial module state on failure
+- [ ] `NewArray`/`NewMap`: copy the input or document ownership transfer
+- [ ] clarify hard errors (`Callable.Call`) vs Particle error values (`HostFunc` result)
+- [ ] `doc.go` and package documentation
+- [ ] audit the exported API for things that cannot change after v1
+
+### Semantics
+
+- [ ] map iteration order: document it as unspecified (and keep tests independent) or sort keys
+- [ ] evaluation order for operands, arguments, and assignment RHS vs target
+- [ ] numeric edge cases: `int64` overflow, `NaN`/`Inf` from modules, int/float comparison precision, `%` sign
+- [ ] duplicate keys in map literals
+- [ ] equality of non-comparable native objects
+- [ ] bridge semantics: copies across `HostFunc` vs references for language values; align README
+- [ ] freeze scope and collections created inside callbacks that escape the invocation
+
+### Release engineering
+
+- [ ] CI: `gofmt`, `go vet`, `go test -race`, build examples
+- [ ] fuzz the lexer, parser, `Compile`, and `Configure` for panics and hangs
+- [ ] `CHANGELOG.md`
+- [ ] `CONTRIBUTING.md`
+- [ ] `SECURITY.md`
+- [ ] compatibility policy: what semver covers
+- [ ] supported Go version policy
+- [ ] benchmarks for the evaluator and the Go bridge
+- [ ] tag `v1.0.0`
+
+### Examples
+
+- [ ] test `example/http` and `example/hotreload` or mark them explicitly as demos
+- [ ] build examples in CI
+
+### After v1.0.0
+
+- [ ] execution limits, timeouts, and cancellation for the configuration phase
+- [ ] formatter, editor support, syntax highlighting
+- [ ] sandbox and security model for scripts
+- [ ] performance work on collection bridging

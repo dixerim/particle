@@ -54,7 +54,7 @@ func (c *Compiler) compileFile(fSys fs.FS, name string) error {
 
 	peeker, err := lexer.Upgrade(lexerInstance, commentToken, whitespaceToken)
 	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return err
 	}
 
 	f, err := (&parser{lex: peeker}).parseFile()
@@ -66,20 +66,20 @@ func (c *Compiler) compileFile(fSys fs.FS, name string) error {
 
 	for _, imp := range f.Imports {
 		if !strings.HasPrefix(imp.Path, "./") && !strings.HasPrefix(imp.Path, "../") {
-			return fmt.Errorf("%s: import %q must start with \"./\" or \"../\"", name, imp.Path)
+			return fmt.Errorf("%s: import %q must start with \"./\" or \"../\"", imp.Pos, imp.Path)
 		}
 
 		if path.Ext(imp.Path) != ".ptc" {
-			return fmt.Errorf("%s: import %q must end with .ptc", name, imp.Path)
+			return fmt.Errorf("%s: import %q must end with .ptc", imp.Pos, imp.Path)
 		}
 
 		targetName := path.Join(path.Dir(name), imp.Path)
 		if !fs.ValidPath(targetName) {
-			return fmt.Errorf("%s: import %q escapes the filesystem root", name, imp.Path)
+			return fmt.Errorf("%s: import %q escapes the filesystem root", imp.Pos, imp.Path)
 		}
 
 		if err = c.compileFile(fSys, targetName); err != nil {
-			return fmt.Errorf("%s: import %q: %w", name, imp.Path, err)
+			return fmt.Errorf("%s: import %q: %w", imp.Pos, imp.Path, err)
 		}
 	}
 

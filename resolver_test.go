@@ -54,6 +54,18 @@ func TestResolverVisibility(t *testing.T) {
 			want: "cannot assign to imported namespace",
 		},
 		{
+			name: "read-only compound",
+			main: `import "./lib.ptc" as lib; lib.Public += 1;`,
+			lib:  `Public = 1;`,
+			want: "cannot assign to imported namespace",
+		},
+		{
+			name: "read-only increment",
+			main: `import "./lib.ptc" as lib; lib.Public++;`,
+			lib:  `Public = 1;`,
+			want: "cannot assign to imported namespace",
+		},
+		{
 			name: "namespace as value",
 			main: `import "./lib.ptc" as lib; value = lib;`,
 			lib:  `Public = 1;`,

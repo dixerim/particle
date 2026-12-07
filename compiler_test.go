@@ -141,6 +141,20 @@ func TestCompilerReservedNamesCannotBeShadowed(t *testing.T) {
 			},
 			want: "cannot shadow module",
 		},
+		{
+			name: "module compound assignment",
+			files: fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(`module += 1;`)},
+			},
+			want: "cannot shadow module",
+		},
+		{
+			name: "module increment",
+			files: fstest.MapFS{
+				"main.ptc": &fstest.MapFile{Data: []byte(`module++;`)},
+			},
+			want: "cannot shadow module",
+		},
 	}
 
 	for _, test := range tests {
@@ -316,12 +330,17 @@ func TestCompilerInvalidModuleCalls(t *testing.T) {
 
 func TestCompilerRejectsUnsupportedSyntax(t *testing.T) {
 	tests := []string{
-		`main = 1 * 2;`,
-		`main = 1 - 2;`,
-		`main = 1 / 2;`,
-		`main = 1 < 2;`,
+		`main = 1 ** 2;`,
 		`main = "bad\q";`,
 		`main = "unterminated;`,
+		`main = 1; other = main++;`,
+		`main = 1; main++ + 1;`,
+		`main = 1; ++main;`,
+		`main = 1; main + other++;`,
+		`main = 1; other = 2; main, other += 1;`,
+		`main + other = 1;`,
+		`1 = 2;`,
+		`main = -;`,
 	}
 
 	for _, source := range tests {
@@ -350,6 +369,12 @@ func TestCompilerControlFlowErrors(t *testing.T) {
 		{"continue outside loop", `continue;`, "continue outside loop"},
 		{"break in callback", `main = func() { break; };`, "break outside loop"},
 		{"continue in nested callback", `for value in [] { main = func() { continue; }; }`, "continue outside loop"},
+		{"undefined compound target", `value += 1;`, "undefined name"},
+		{"unassigned compound target", `value += 1; value = 1;`, "used before assignment"},
+		{"undefined increment target", `value++;`, "undefined name"},
+		{"unassigned increment target", `value++; value = 1;`, "used before assignment"},
+		{"undefined field increment target", `value.Field++;`, "undefined name"},
+		{"undefined index compound target", `value[0] += 1;`, "undefined name"},
 	}
 
 	for _, test := range tests {

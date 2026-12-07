@@ -1,6 +1,16 @@
-# Particle
+<p align="center">
+  <img src="https://raw.githubusercontent.com/dixerim/particle/main/icon/particle.svg" width="180" alt="Particle logo">
+</p>
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/dixerim/particle.svg)](https://pkg.go.dev/github.com/dixerim/particle)
+<h1 align="center">Particle</h1>
+
+<p align="center"><strong>Configure. Connect. React.</strong></p>
+
+<p align="center">An embeddable configuration language for event-driven servers.</p>
+
+<p align="center">
+  <a href="https://pkg.go.dev/github.com/dixerim/particle"><img src="https://pkg.go.dev/badge/github.com/dixerim/particle.svg" alt="Go Reference"></a>
+</p>
 
 Particle is an extensible configuration language for event-driven servers. A
 Particle script configures native modules, wires them together, and registers
@@ -28,8 +38,17 @@ runnable HTTP message service configured by Particle, and
 routes when the script changes. The examples are demonstrations for host
 integration; they are not part of the supported compatibility surface.
 
+## Install
+
+Requires Go 1.27 or newer.
+
+```sh
+go get github.com/dixerim/particle
+```
+
 ## Contents
 
+- [Install](#install)
 - [Source files](#source-files)
 - [Statements](#statements)
 - [Values](#values)
